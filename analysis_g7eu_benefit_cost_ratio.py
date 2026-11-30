@@ -158,13 +158,27 @@ def plot(df, fname):
             x = np.arange(len(RECIPIENTS))
             width = 0.35
             for k, (column, label, color) in enumerate(SERIES):
-                ax.bar(
+                bars = ax.bar(
                     x + (k - 0.5) * width,
                     sub.loc[RECIPIENTS, column],
                     width=width,
                     color=color,
                     label=label,
                 )
+                if BENEFIT_OVER_COST and column == "ratio_recipient_only_pct":
+                    # Right-align each label with the right edge of its bar.
+                    for bar in bars:
+                        ax.annotate(
+                            f"{bar.get_height():.1f}",
+                            xy=(bar.get_x() + bar.get_width(), bar.get_height()),
+                            # x: compensate for the empty descender space.
+                            xytext=(2, 2),
+                            textcoords="offset points",
+                            ha="right",
+                            va="bottom",
+                            rotation=90,
+                            fontsize=9,
+                        )
             ax.set_xticks(x, names)
             ax.axhline(0, color="#bfbfbf", linewidth=0.8)
             if BENEFIT_OVER_COST:
@@ -189,7 +203,7 @@ def plot(df, fname):
         wspace=0.2,
         hspace=0.85,
     )
-    for i, f in enumerate(PUBLIC_SHARES):
+    for i, f in enumerate([] if BENEFIT_OVER_COST else PUBLIC_SHARES):
         # Row header, placed above the column titles of the row.
         pos = axs[i, 0].get_position()
         fig.text(
