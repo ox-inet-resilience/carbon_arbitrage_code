@@ -22,7 +22,7 @@ Each recipient gets 2 bars, with the same cost but a different beneficiary:
 The CSV also has the G7+EU + recipient variant, which is what reproduces the
 reference chart (WhatsApp image of 2026-11-30).
 
-G7+EU = EU27 + US, JP, GB, CA (FR, DE, IT are in the EU27).
+G7+EU = EU27 + G7 (US, JP, GB, DE, IT, FR, CA; FR, DE, IT are in the EU27).
 
 Run from the repo root: python analysis_g7eu_benefit_cost_ratio.py
 """
@@ -33,7 +33,7 @@ import pandas as pd
 
 import analysis_main
 import util
-from analysis_country_specific import EU, read_country_specific_scc_filtered
+from analysis_country_specific import EU, G7, read_country_specific_scc_filtered
 from analysis_g7eu_fiscal_cost_table import get_costs_by_country
 
 analysis_main.ENABLE_COAL_EXPORT = 1
@@ -42,7 +42,7 @@ assert analysis_main.ENABLE_BATTERY_LONG
 assert not analysis_main.ENABLE_BATTERY_GRID
 
 RECIPIENTS = "IN BR ID MX TR ZA VN PK TH AR MY EG KZ UA PH".split()
-G7_EU = sorted(set(EU + ["US", "JP", "GB", "CA"]))
+G7_EU = sorted(set(EU + G7))
 assert len(G7_EU) == 31
 LAST_YEARS = [2030, 2050, 2100]
 PUBLIC_SHARES = [0.5, 0.25]
