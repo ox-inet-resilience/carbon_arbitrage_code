@@ -1059,6 +1059,7 @@ def do_country_specific_scc_part7(
         zerocost = defaultdict(float)
         zerocost_benefit_eu = 0.0
         zerocost_benefit_world = 0.0
+        eu_remaining = set(EU)
         for level, level_names in names.items():
             location = None
             if country_doing_action in level_names:
@@ -1072,11 +1073,13 @@ def do_country_specific_scc_part7(
                     # zerocost.
                     continue
                 zerocost_benefit_world += benefit_zc
-                if c in EU:
+                if c in eu_remaining:
                     # WARNING This assumes the country doing the action is not part
                     # of EU.
                     zerocost_benefit_eu += benefit_zc
-                    EU.remove(c)
+                    # Count each EU country only once, without mutating the
+                    # module-level EU list.
+                    eu_remaining.remove(c)
                 if c in G7:
                     zerocost[c] = benefit_zc
         zerocost["G7"] = sum(zerocost[c] for c in G7)
