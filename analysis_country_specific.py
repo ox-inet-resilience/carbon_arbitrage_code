@@ -1060,6 +1060,8 @@ def do_country_specific_scc_part7(
         zerocost_benefit_eu = 0.0
         zerocost_benefit_world = 0.0
         eu_remaining = set(EU)
+        # Benefit to the countries that are in the G7 or the EU, counted once.
+        zerocost_benefit_g7_or_eu = 0.0
         for level, level_names in names.items():
             location = None
             if country_doing_action in level_names:
@@ -1073,6 +1075,8 @@ def do_country_specific_scc_part7(
                     # zerocost.
                     continue
                 zerocost_benefit_world += benefit_zc
+                if c in G7 or c in EU:
+                    zerocost_benefit_g7_or_eu += benefit_zc
                 if c in eu_remaining:
                     # WARNING This assumes the country doing the action is not part
                     # of EU.
@@ -1084,7 +1088,9 @@ def do_country_specific_scc_part7(
                     zerocost[c] = benefit_zc
         zerocost["G7"] = sum(zerocost[c] for c in G7)
         zerocost["EU"] = zerocost_benefit_eu
-        zerocost["ROW"] = zerocost_benefit_world - zerocost["G7"] - benefit_country
+        # Rest of the world: everyone except the country doing the action (already
+        # excluded from zerocost_benefit_world), the G7 and the EU.
+        zerocost["ROW"] = zerocost_benefit_world - zerocost_benefit_g7_or_eu
         # Round to 3 decimal places
         zerocost = {k: round3(v) for k, v in zerocost.items()}
     print(zerocost)
