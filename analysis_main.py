@@ -1714,23 +1714,49 @@ def prepare_per_company_emissions_and_profit(
 def make_carbon_arbitrage_opportunity_plot(relative_to_world_gdp=False):
     from collections import defaultdict
 
-    global social_cost_of_carbon
+    global \
+        social_cost_of_carbon, \
+        ENABLE_BATTERY_SHORT, \
+        ENABLE_BATTERY_LONG, \
+        ENABLE_BATTERY_GRID, \
+        ENABLE_COAL_EXPORT
     social_costs = np.linspace(0, 200, 3)
     ydict = defaultdict(list)
     chosen_scenario = "2022-2100 2DII + Net Zero 2050 Scenario"
-    for social_cost in social_costs:
-        util.social_cost_of_carbon = social_cost
-        social_cost_of_carbon = social_cost
-        out = run_cost1(x=1, to_csv=False, do_round=False)
-        carbon_arbitrage_opportunity = out[
-            "Carbon arbitrage including residual benefit (in trillion dollars)"
-        ]
-        for scenario, value in carbon_arbitrage_opportunity.items():
-            if scenario != chosen_scenario:
-                continue
-            if relative_to_world_gdp:
-                value = value / world_gdp_2020 * 100
-            ydict[scenario].append(value)
+    # This plot is made without battery costs and without coal export. Restore
+    # the module-level settings afterwards so that later analyses are
+    # unaffected.
+    saved_flags = (
+        ENABLE_BATTERY_SHORT,
+        ENABLE_BATTERY_LONG,
+        ENABLE_BATTERY_GRID,
+        ENABLE_COAL_EXPORT,
+    )
+    ENABLE_BATTERY_SHORT = False
+    ENABLE_BATTERY_LONG = False
+    ENABLE_BATTERY_GRID = False
+    ENABLE_COAL_EXPORT = 0
+    try:
+        for social_cost in social_costs:
+            util.social_cost_of_carbon = social_cost
+            social_cost_of_carbon = social_cost
+            out = run_cost1(x=1, to_csv=False, do_round=False)
+            carbon_arbitrage_opportunity = out[
+                "Carbon arbitrage including residual benefit (in trillion dollars)"
+            ]
+            for scenario, value in carbon_arbitrage_opportunity.items():
+                if scenario != chosen_scenario:
+                    continue
+                if relative_to_world_gdp:
+                    value = value / world_gdp_2020 * 100
+                ydict[scenario].append(value)
+    finally:
+        (
+            ENABLE_BATTERY_SHORT,
+            ENABLE_BATTERY_LONG,
+            ENABLE_BATTERY_GRID,
+            ENABLE_COAL_EXPORT,
+        ) = saved_flags
     mapper = {
         f"2022-{MID_YEAR} 2DII + Current Policies  Scenario": f"s2=0, T={MID_YEAR}",
         "2022-2100 2DII + Current Policies  Scenario": "s2=0, T=2100",
@@ -1749,60 +1775,118 @@ def make_carbon_arbitrage_opportunity_plot(relative_to_world_gdp=False):
         print("  r value", r_value)
         social_cost_zeros[scenario] = sc_zero
 
-    plt.figure()
-    for scenario, values in ydict.items():
-        plt.plot(social_costs, values, label=mapper[scenario])
-    plt.axhline(0, color="gray", linewidth=1)  # So that we can see the zeros
-
-    # Vertical lines
-    from matplotlib.pyplot import text
-
-    vertical_lines = {
-        51: "Biden administration (default/first estimate), 51$/tCO2",
-        61.4: "Lower estimate, Rennert et al. (2021), 61.4 $/tC02",
-        80: "Pindyck (2019), 80 $/tCO2",
-        114.9: "Mid estimate, Rennert et al. (2021), 114.9 $/tC02",
-        168.4: "Upper estimate, Rennert et al. (2021), 168.4 $/tC02",
-        190: "Biden administration (updated/second estimate, based on Rennert), 190$/tCO2",
+    # Same look as the nature paper 2026 figures (see
+    # analysis_nature_paper_2026.py): despined axes, outward ticks, no grid,
+    # dark grey ink. Scoped with rc_context so that the other plots in this
+    # module keep their style.
+    TEXT = "#1a1a1a"
+    MUTED = "#6b6b6b"
+    LINE_COLOR = "#1F5F96"
+    style = {
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.edgecolor": TEXT,
+        "axes.labelcolor": TEXT,
+        "axes.linewidth": 0.8,
+        "axes.titlesize": 12,
+        "axes.axisbelow": True,
+        "axes.grid": False,
+        "axes.facecolor": "white",
+        "figure.facecolor": "white",
+        "text.color": TEXT,
+        "xtick.color": TEXT,
+        "ytick.color": TEXT,
+        "xtick.direction": "out",
+        "ytick.direction": "out",
+        "xtick.major.size": 3,
+        "ytick.major.size": 3,
+        "font.size": 11,
+        "legend.fontsize": 10,
+        "legend.frameon": False,
+        "savefig.facecolor": "white",
     }
-    ax = plt.gca()
-    y_min, y_max = ax.get_ylim()
-    # y_mid = (y_min + y_max) / 2
-    for x, text_content in vertical_lines.items():
-        plt.axvline(x, color="gray", linestyle="dashed")
-        text(
-            x - 7,
-            0.98 * y_max,
-            text_content,
-            color="gray",
-            rotation=90,
-            verticalalignment="top",
-            fontdict={"size": 10},
-        )
+    with plt.style.context("seaborn-v0_8-ticks"), plt.rc_context(style):
+        fig, ax = plt.subplots(figsize=(7, 5))
+        for scenario, values in ydict.items():
+            ax.plot(
+                social_costs,
+                values,
+                color=LINE_COLOR,
+                linewidth=1.6,
+                label=mapper[scenario],
+                zorder=3,
+            )
+        # So that we can see the zeros
+        ax.axhline(0, color=TEXT, linewidth=0.8, zorder=2)
+        ax.set_xlim(social_costs[0], social_costs[-1])
 
-    # Marker at intersection with zero
-    x_intersect = social_cost_zeros[chosen_scenario]
-    plt.plot(x_intersect, 0, "o", color="tab:blue")
-    text(
-        x_intersect,
-        32,
-        f"{x_intersect:.1f} $/tC02",
-        color="gray",
-        verticalalignment="center",
-        horizontalalignment="center",
-        fontdict={"size": 10},
-    )
-    # plt.legend()
-    plt.xlabel("Social cost of carbon (dollars/tCO2)")
-    if relative_to_world_gdp:
-        print("Relative to 2020 world GDP")
-        plt.ylabel("Carbon Arbitrage relative to 2020 World GDP (%)")
-    else:
-        plt.ylabel("Carbon Arbitrage (trillion dollars)")
-    ax.xaxis.label.set_size(12)
-    ax.yaxis.label.set_size(12)
-    suffix = "_relative" if relative_to_world_gdp else ""
-    plt.savefig(f"plots/carbon_arbitrage_opportunity{suffix}.png")
+        vertical_lines = {
+            51: "Biden administration (first), 51 $/tCO2",
+            61.4: "Rennert et al. (2021) lower, 61.4 $/tCO2",
+            80: "Pindyck (2019), 80 $/tCO2",
+            114.9: "Rennert et al. (2021) mid, 114.9 $/tCO2",
+            168.4: "Rennert et al. (2021) upper, 168.4 $/tCO2",
+            190: "Biden administration (updated), 190 $/tCO2",
+        }
+        y_min, y_max = ax.get_ylim()
+        y_pad = 0.02 * (y_max - y_min)
+        y_line = ydict[chosen_scenario]
+        for x, text_content in vertical_lines.items():
+            ax.axvline(x, color=MUTED, linestyle="dashed", linewidth=0.8, zorder=1)
+            # Put the label on whichever side of the data line has more room.
+            y_at_x = np.interp(x, social_costs, y_line)
+            above = (y_max - y_at_x) > (y_at_x - y_min)
+            ax.text(
+                x - 1.5,
+                y_max - y_pad if above else y_min + y_pad,
+                text_content,
+                color=MUTED,
+                rotation=90,
+                verticalalignment="top" if above else "bottom",
+                horizontalalignment="right",
+                fontsize=8,
+                bbox=dict(facecolor="white", edgecolor="none", pad=1),
+                zorder=2,
+            )
+
+        # Hollow marker at the intersection with zero, as in the reference
+        # scatter plots.
+        x_intersect = social_cost_zeros[chosen_scenario]
+        ax.plot(
+            x_intersect,
+            0,
+            "o",
+            markerfacecolor="white",
+            markeredgecolor=LINE_COLOR,
+            markeredgewidth=1.4,
+            markersize=6,
+            zorder=4,
+        )
+        ax.annotate(
+            f"{x_intersect:.1f} $/tCO2",
+            xy=(x_intersect, 0),
+            xytext=(6, -6),
+            textcoords="offset points",
+            color=TEXT,
+            horizontalalignment="left",
+            verticalalignment="top",
+            fontsize=9,
+            bbox=dict(facecolor="white", edgecolor="none", pad=1),
+            zorder=4,
+        )
+        ax.set_xlabel("Social cost of carbon (dollars/tCO2)")
+        if relative_to_world_gdp:
+            print("Relative to 2020 world GDP")
+            ax.set_ylabel("Carbon arbitrage relative to\n2020 world GDP (%)")
+        else:
+            ax.set_ylabel("Carbon arbitrage (trillion dollars)")
+        suffix = "_relative" if relative_to_world_gdp else ""
+        fig.savefig(
+            f"plots/carbon_arbitrage_opportunity{suffix}.png",
+            dpi=300,
+            bbox_inches="tight",
+        )
+        plt.close(fig)
 
 
 def prepare_regions_for_climate_financing(iso3166_df):
