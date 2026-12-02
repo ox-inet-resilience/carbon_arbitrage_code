@@ -22,6 +22,12 @@ Each recipient gets 2 bars, with the same cost but a different beneficiary:
 The CSV also has the G7+EU + recipient variant, which is what reproduces the
 reference chart (WhatsApp image of 2026-11-30).
 
+The bars follow analysis_advanced_benefit_over_cost_by_group.py: the color is
+the recipient's IMF level of development (Emerging or Developing, see
+analysis_country_specific.prepare_level_development), the hatch is the bar
+type (solid: benefit to the financier F = G7+EU; hatched: benefit to the
+recipient R), as explained by the legend on the right.
+
 G7+EU = EU27 + G7 (US, JP, GB, DE, IT, FR, CA; FR, DE, IT are in the EU27).
 
 With --benefit-over-cost, the ratio is instead y = benefit / cost paid by the
@@ -47,8 +53,14 @@ sys.path.append(parent_dir)
 
 import analysis_main  # noqa: E402
 import util  # noqa: E402
-from analysis_country_specific import EU, G7, read_country_specific_scc_filtered  # noqa: E402
+from analysis_country_specific import (  # noqa: E402
+    EU,
+    G7,
+    prepare_level_development,
+    read_country_specific_scc_filtered,
+)
 from analysis_g7eu_fiscal_cost_table import get_costs_by_country  # noqa: E402
+from bar_legend import hatch_color, stacked_ylabel  # noqa: E402
 
 analysis_main.ENABLE_COAL_EXPORT = 1
 assert analysis_main.ENABLE_BATTERY_SHORT
@@ -62,10 +74,18 @@ LAST_YEARS = [2030, 2050, 2100]
 PUBLIC_SHARES = [0.5, 0.25]
 START_YEAR = analysis_main.NGFS_PEG_YEAR + 1
 GLOBAL_SCC = util.social_cost_of_carbon  # $80/tCO2
-# (CSV column, legend label, color)
+# (CSV column, hatch, benefit, cost): the bar types, as in
+# analysis_advanced_benefit_over_cost_by_group.py. F = financier (G7+EU),
+# R = recipient.
 SERIES = [
-    ("ratio_G7EU_only_pct", "Benefit to the G7+EU", "#1b6282"),
-    ("ratio_recipient_only_pct", "Benefit to the recipient", "#7fc4d8"),
+    ("ratio_G7EU_only_pct", "", "F", r"F$\rightarrow$R"),
+    ("ratio_recipient_only_pct", "///", "R", "R"),
+]
+# (key in levels_map, label, color): the blues of the recipient groups of
+# advanced_benefit_over_cost_by_group.png.
+LEVELS = [
+    ("Emerging Market Countries", "Emerging country", "#5a9bcb"),
+    ("Developing Countries", "Developing country", "#b7d4ea"),
 ]
 
 
@@ -94,6 +114,24 @@ BENEFIT_OVER_COST = "--benefit-over-cost" in sys.argv
 if BENEFIT_OVER_COST:
     # Only the case where the public sector bears all of the investment cost.
     PUBLIC_SHARES = [1.0]
+
+
+def bar_type_label(benefit, cost):
+    if BENEFIT_OVER_COST:
+        return f"Benefits ({benefit}) / Costs ({cost}) %"
+    return f"(Benefits ({benefit}) - Costs ({cost})) / Costs ({cost}) %"
+
+
+def get_level_colors():
+    """Bar color of each recipient, by its level of development."""
+    _, levels_map, _ = prepare_level_development()
+    colors = {}
+    for key, _, color in LEVELS:
+        for r in RECIPIENTS:
+            if r in levels_map[key]:
+                colors[r] = color
+    assert len(colors) == len(RECIPIENTS)
+    return colors
 
 
 def ratio(benefit, paid):
@@ -152,6 +190,7 @@ def plot(df, fname):
         "Türkiye" if r == "TR" else df[df.alpha2 == r].recipient.iloc[0]
         for r in RECIPIENTS
     ]
+    colors = get_level_colors()
     fig, axs = plt.subplots(
         len(PUBLIC_SHARES), len(LAST_YEARS), figsize=(16, 5.75 * len(PUBLIC_SHARES)), squeeze=False
     )
@@ -164,33 +203,29 @@ def plot(df, fname):
             ax = axs[i, j]
             x = np.arange(len(RECIPIENTS))
             width = 0.35
-            for k, (column, label, color) in enumerate(SERIES):
+            for k, (column, hatch, _, _) in enumerate(SERIES):
+                face = [colors[r] for r in RECIPIENTS]
                 bars = ax.bar(
                     x + (k - 0.5) * width,
                     sub.loc[RECIPIENTS, column],
                     width=width,
-                    color=color,
-                    label=label,
+                    color=face,
+                    edgecolor="black",
+                    linewidth=0.8,
+                    hatch=hatch,
                 )
-                if BENEFIT_OVER_COST and column == "ratio_recipient_only_pct":
-                    # Right-align each label with the right edge of its bar.
-                    for bar in bars:
-                        ax.annotate(
-                            f"{bar.get_height():.1f}",
-                            xy=(bar.get_x() + bar.get_width(), bar.get_height()),
-                            # x: compensate for the empty descender space.
-                            xytext=(2, 2),
-                            textcoords="offset points",
-                            ha="right",
-                            va="bottom",
-                            rotation=90,
-                            fontsize=9,
-                        )
+                for bar, c in zip(bars, face):
+                    bar.set_hatchcolor(hatch_color(c))
+                if BENEFIT_OVER_COST:
+                    ax.bar_label(bars, fmt="%.0f", padding=2, fontsize=8)
             ax.set_xticks(x, names)
             ax.axhline(0, color="#bfbfbf", linewidth=0.8)
             if BENEFIT_OVER_COST:
                 # Break-even: benefit = cost.
-                ax.axhline(100, color="#404040", linewidth=1.8, linestyle="--")
+                # Above the bars, so that it is always visible.
+                ax.axhline(
+                    100, color="#404040", linewidth=1.8, linestyle="--", zorder=3
+                )
             ax.set_axisbelow(True)
             ax.grid(axis="y", color="#d9d9d9")
             for side in ["top", "right", "left", "bottom"]:
@@ -203,8 +238,9 @@ def plot(df, fname):
     # stay the same in inches regardless of the number of rows.
     scale = 2 / len(PUBLIC_SHARES)
     fig.subplots_adjust(
-        left=0.05,
-        right=0.99,
+        left=0.07 if BENEFIT_OVER_COST else 0.05,
+        # Room for the legend.
+        right=0.8,
         top=1 - 0.1 * scale,
         bottom=0.1 * scale,
         wspace=0.2,
@@ -221,17 +257,49 @@ def plot(df, fname):
             fontsize=19,
             fontweight="bold",
         )
-    handles, labels = axs[0, 0].get_legend_handles_labels()
-    fig.legend(
-        handles,
-        labels,
-        loc="upper right",
-        ncol=len(SERIES),
-        frameon=False,
-        fontsize=13,
-    )
+    legend(fig)
+    if BENEFIT_OVER_COST:
+        # Placed in pixels, so only once the layout is final.
+        fig.canvas.draw()
+        for ax in axs[:, 0]:
+            stacked_ylabel(
+                ax,
+                "Benefits (F or R)",
+                r"Costs (F$\longrightarrow$R or R)",
+                "%",
+                fontsize=14,
+            )
     util.savefig(fname, tight=True)
     plt.close()
+
+
+def legend(fig):
+    """To the right of the panels, as in advanced_benefit_over_cost_by_group:
+    the bar types (by hatch), then who the financier is and a swatch per
+    recipient level of development (by color)."""
+
+    def swatch(color, hatch=""):
+        return plt.Rectangle((0, 0), 1, 1, facecolor=color, edgecolor="black",
+                             linewidth=0.8, hatch=hatch,
+                             hatchcolor=hatch_color(color))
+
+    kw = dict(alignment="left", loc="center left", frameon=False,
+              labelspacing=0.8, handleheight=1.4, fontsize=13,
+              title_fontsize=13)
+    fig.legend(
+        handles=[swatch("white", h) for _, h, _, _ in SERIES],
+        labels=[bar_type_label(b, c) for _, _, b, c in SERIES],
+        title="Bars:",
+        bbox_to_anchor=(0.81, 0.72 if BENEFIT_OVER_COST else 0.58),
+        **kw,
+    )
+    fig.legend(
+        handles=[swatch(c) for _, _, c in LEVELS],
+        labels=[label for _, label, _ in LEVELS],
+        title="Financier (F) = G7+EU\n\nRecipient (R):",
+        bbox_to_anchor=(0.81, 0.35 if BENEFIT_OVER_COST else 0.42),
+        **kw,
+    )
 
 
 def main():
@@ -246,8 +314,8 @@ def main():
     for c in df_out.columns[4:]:
         df_out[c] = df_out[c].round(3)
     df_out.to_csv(f"plots/{prefix}.csv", index=False)
-    for column, label, _ in SERIES:
-        print(label)
+    for column, _, benefit, _ in SERIES:
+        print(f"Benefit to {benefit}")
         print(
             df.pivot_table(
                 index="recipient",

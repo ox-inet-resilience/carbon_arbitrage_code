@@ -28,6 +28,9 @@ when the group pays for its own phase-out and counts only its own benefit
 second bar of g7eu_benefit_over_cost_by_recipient.png. For the Advanced
 countries, the two coincide, so they get only one bar.
 
+With --no-squares, the B and C squares under the bars (and their color
+scale) are left out, and the outputs get the suffix _no_squares.
+
 With --net, the ratio is instead y = (benefit - cost) / cost * 100 (%), with
 one row per share f of the investment cost borne by the public sector (100%,
 50%, 25%), where cost = opportunity cost + f * investment cost, and the
@@ -61,6 +64,7 @@ from analysis_country_specific import (  # noqa: E402
     read_country_specific_scc_filtered,
 )
 from analysis_g7eu_fiscal_cost_table import get_costs_by_country  # noqa: E402
+from bar_legend import hatch_color, stacked_ylabel  # noqa: E402
 
 analysis_main.ENABLE_COAL_EXPORT = 1
 assert analysis_main.ENABLE_BATTERY_SHORT
@@ -94,6 +98,7 @@ BAR_TYPES = {
     "F=R": ("xx", "black", "F=R", "F=R"),
 }
 NET = "--net" in sys.argv
+SQUARES = "--no-squares" not in sys.argv
 if NET:
     FNAME = "advanced_net_benefit_over_cost_by_group"
     PUBLIC_SHARES = [1.0, 0.5, 0.25]
@@ -164,7 +169,11 @@ def compute():
 
 
 def plot(df):
-    fig = plt.figure(figsize=(12, 5.6 * len(PUBLIC_SHARES)))
+    if not SQUARES:
+        fname = FNAME + "_no_squares"
+    else:
+        fname = FNAME
+    fig = plt.figure(figsize=(12, (5.6 if SQUARES else 4.6) * len(PUBLIC_SHARES)))
     subfigs = np.atleast_1d(fig.subfigures(len(PUBLIC_SHARES), 1, hspace=0.08))
     letters = iter("abcdefghi")
     first_axes = []
@@ -181,20 +190,24 @@ def plot(df):
         axs = subfig.subplots(1, len(LAST_YEARS), sharey=True)
         plot_row(axs, df[df.public_share_of_investment_cost == f], letters)
         subfig.subplots_adjust(
-            wspace=0.15, top=0.8 if NET else 0.86, bottom=0.27
+            wspace=0.15,
+            top=0.8 if NET else 0.86,
+            # Room for the squares.
+            bottom=0.27 if SQUARES else 0.11,
         )
         first_axes.append(axs[0])
     legend(fig)
     # Placed in pixels, so only once the layout is final.
     fig.canvas.draw()
-    for ax in fig.axes:
-        if hasattr(ax, "squares"):
-            draw_squares(ax, row_labels=ax in first_axes)
-    square_colorbar(fig)
+    if SQUARES:
+        for ax in fig.axes:
+            if hasattr(ax, "squares"):
+                draw_squares(ax, row_labels=ax in first_axes)
+        square_colorbar(fig)
     if not NET:
         for ax in first_axes:
             stacked_ylabel(ax, *YLABEL)
-    util.savefig(FNAME, tight=True)
+    util.savefig(fname, tight=True)
     plt.close()
 
 
@@ -271,12 +284,6 @@ def bar_type_label(benefit, cost):
     return f"Benefits ({benefit}) / Costs ({cost}) %"
 
 
-def hatch_color(face):
-    """White on a dark face, black on a light one."""
-    r, g, b = matplotlib.colors.to_rgb(face)
-    return "white" if 0.299 * r + 0.587 * g + 0.114 * b < 0.5 else "black"
-
-
 def legend(fig):
     """To the right of the panels, as the legend of image_4.png: the bar
     types (by hatch), then who the financier is and a swatch per recipient
@@ -293,14 +300,14 @@ def legend(fig):
         handles=[swatch("white", h) for h, _, _, _ in BAR_TYPES.values()],
         labels=[bar_type_label(b, c) for _, _, b, c in BAR_TYPES.values()],
         title="Bars:",
-        bbox_to_anchor=(0.91, 0.8),
+        bbox_to_anchor=(0.91, 0.8 if SQUARES else 0.72),
         **kw,
     )
     fig.legend(
         handles=[swatch(c) for _, _, c in GROUPS],
         labels=[label for _, label, _ in GROUPS],
         title="Financier (F) = Advanced countries\n\nRecipient (R):",
-        bbox_to_anchor=(0.91, 0.47),
+        bbox_to_anchor=(0.91, 0.47 if SQUARES else 0.32),
         **kw,
     )
 
@@ -326,7 +333,7 @@ def plot_row(axs, df, letters):
             if not p:
                 bar.set_hatch(BAR_TYPES["F=R"][0])
                 bar.set_hatchcolor(hatch_color(color))
-        ax.bar_label(bars, fmt="%.1f", padding=3)
+        ax.bar_label(bars, fmt="%.0f", padding=3)
         # (x center, width, B, C) of each bar, in trillion $, for
         # draw_squares.
         ax.squares = [
@@ -353,20 +360,7 @@ def plot_row(axs, df, letters):
         )
         for bar, color in zip(own, own_colors):
             bar.set_hatchcolor(hatch_color(color))
-        for bar in own:
-            # Rotated, right-aligned with the right edge of its bar, as the
-            # second bar of g7eu_benefit_over_cost_by_recipient.png.
-            h = bar.get_height()
-            ax.annotate(
-                f"{h:.1f}",
-                xy=(bar.get_x() + bar.get_width(), max(h, 0)),
-                xytext=(2, 2),
-                textcoords="offset points",
-                ha="right",
-                va="bottom",
-                rotation=90,
-                fontsize=9,
-            )
+        ax.bar_label(own, fmt="%.0f", padding=3)
         # Room for the value labels at the end of the bars.
         ax.margins(y=0.1)
         ax.set_xticks(x, [label.replace(" ", "\n") for _, label, _ in GROUPS])
@@ -384,41 +378,6 @@ def plot_row(axs, df, letters):
         axs[0].set_ylim(bottom=0)
     if NET:
         axs[0].set_ylabel(YLABEL)
-
-
-def stacked_ylabel(ax, num, den, unit, fontsize=12, gap=3):
-    """y-axis title as a fraction, num over den, with a rule between them,
-    and unit after it (read bottom to top). Measured on the drawn figure, but
-    placed in points from the axes, so that it survives savefig's own dpi and
-    tight bounding box."""
-    fig = ax.figure.figure  # the root figure, for subfigures
-    renderer = fig.canvas.get_renderer()
-    px = fig.dpi / 72  # pixels per point
-    # Points from the y-axis spine to the far edge of the tick labels.
-    x_ticks = (ax.yaxis.get_tightbbox(renderer).x0 - ax.bbox.x0) / px
-
-    def at(dx, dy=0):
-        return transforms.offset_copy(
-            ax.transAxes, fig=fig, x=dx, y=dy, units="points"
-        )
-
-    kw = dict(rotation=90, ha="right", va="center", fontsize=fontsize,
-              clip_on=False)
-    t_den = ax.text(0, 0.5, den, transform=at(x_ticks - 2 * gap), **kw)
-    t_num = ax.text(0, 0.5, num, **kw)
-    w_den = t_den.get_window_extent(renderer).width / px
-    x_rule = x_ticks - 2 * gap - w_den - gap
-    t_num.set_transform(at(x_rule - gap))
-    half = max(t_den.get_window_extent(renderer).height,
-               t_num.get_window_extent(renderer).height) / px / 2
-    # The rule, 2 * half points long: each end has its own offset.
-    ax.annotate("", xy=(0, 0.5), xycoords=at(x_rule, -half),
-                xytext=(0, 0.5), textcoords=at(x_rule, half),
-                arrowprops=dict(arrowstyle="-", color=anp.TEXT, linewidth=0.8,
-                                shrinkA=0, shrinkB=0),
-                annotation_clip=False)
-    ax.text(0, 0.5, unit, transform=at(x_rule, half + 2 * gap), rotation=90,
-            ha="center", va="bottom", fontsize=fontsize, clip_on=False)
 
 
 def main():
