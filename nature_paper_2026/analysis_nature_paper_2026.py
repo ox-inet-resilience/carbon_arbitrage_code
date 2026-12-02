@@ -28,13 +28,21 @@ Outputs:
 
 import json
 import os
+import pathlib
+import sys
 from collections import defaultdict
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 
-import util
+# Make the repo root importable (same convention as v2/), so that util,
+# analysis_main, etc. resolve. Run from the repo root so that the
+# cwd-relative data/, plots/, cache/ paths keep working.
+parent_dir = str(pathlib.Path(__file__).parent.parent.resolve())
+sys.path.append(parent_dir)
+
+import util  # noqa: E402
 
 # Ensure that plots directory exists
 os.makedirs("plots", exist_ok=True)

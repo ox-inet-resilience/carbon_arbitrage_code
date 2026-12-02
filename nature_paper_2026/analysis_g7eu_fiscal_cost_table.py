@@ -17,13 +17,21 @@ All values are PV in billion dollars, for 2024-2030 and 2024-2050.
 """
 
 import os
+import pathlib
+import sys
 
 import matplotlib.pyplot as plt
 import pandas as pd
 
-import analysis_main
-import analysis_country_specific as acs
-import util
+# Make the repo root importable (same convention as v2/), so that util,
+# analysis_main, etc. resolve. Run from the repo root so that the
+# cwd-relative data/, plots/, cache/ paths keep working.
+parent_dir = str(pathlib.Path(__file__).parent.parent.resolve())
+sys.path.append(parent_dir)
+
+import analysis_main  # noqa: E402
+import analysis_country_specific as acs  # noqa: E402
+import util  # noqa: E402
 
 analysis_main.ENABLE_COAL_EXPORT = 1
 assert analysis_main.ENABLE_BATTERY_SHORT

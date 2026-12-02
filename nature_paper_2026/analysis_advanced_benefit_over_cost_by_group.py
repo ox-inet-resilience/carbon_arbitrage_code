@@ -27,22 +27,29 @@ one row per share f of the investment cost borne by the public sector (100%,
 50%, 25%), where cost = opportunity cost + f * investment cost, and the
 outputs use the prefix advanced_net_benefit_over_cost_by_group.
 
-Run from the repo root: python analysis_advanced_benefit_over_cost_by_group.py
+Run from the repo root: python nature_paper_2026/analysis_advanced_benefit_over_cost_by_group.py
 """
 
+import pathlib
 import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-import analysis_main
-import util
-from analysis_country_specific import (
+# Make the repo root importable (same convention as v2/), so that util,
+# analysis_main, etc. resolve. Run from the repo root so that the
+# cwd-relative data/, plots/, cache/ paths keep working.
+parent_dir = str(pathlib.Path(__file__).parent.parent.resolve())
+sys.path.append(parent_dir)
+
+import analysis_main  # noqa: E402
+import util  # noqa: E402
+from analysis_country_specific import (  # noqa: E402
     prepare_level_development,
     read_country_specific_scc_filtered,
 )
-from analysis_g7eu_fiscal_cost_table import get_costs_by_country
+from analysis_g7eu_fiscal_cost_table import get_costs_by_country  # noqa: E402
 
 analysis_main.ENABLE_COAL_EXPORT = 1
 assert analysis_main.ENABLE_BATTERY_SHORT

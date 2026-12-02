@@ -17,15 +17,23 @@ For a later start year:
   not discounted in the model (emissions avoided times a constant social cost
   of carbon).
 
-Run from the repo root: python analysis_start_year_shift.py
+Run from the repo root: python nature_paper_2026/analysis_start_year_shift.py
 """
 
 import json
 import os
+import pathlib
+import sys
 
-import analysis_main as am
-import processed_revenue
-import util
+# Make the repo root importable (same convention as v2/), so that util,
+# analysis_main, etc. resolve. Run from the repo root so that the
+# cwd-relative data/, plots/, cache/ paths keep working.
+parent_dir = str(pathlib.Path(__file__).parent.parent.resolve())
+sys.path.append(parent_dir)
+
+import analysis_main as am  # noqa: E402
+import processed_revenue  # noqa: E402
+import util  # noqa: E402
 
 END_YEARS = [2030, 2040, 2050, 2070, 2100]
 # (start year, discount base year)

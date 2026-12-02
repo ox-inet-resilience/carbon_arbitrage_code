@@ -29,19 +29,26 @@ G7+EU * 100 (%), only the case where 100% of the investment costs are borne by
 the public sector is computed, and the outputs use the prefix
 g7eu_benefit_over_cost_by_recipient.
 
-Run from the repo root: python analysis_g7eu_benefit_cost_ratio.py
+Run from the repo root: python nature_paper_2026/analysis_g7eu_benefit_cost_ratio.py
 """
 
+import pathlib
 import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-import analysis_main
-import util
-from analysis_country_specific import EU, G7, read_country_specific_scc_filtered
-from analysis_g7eu_fiscal_cost_table import get_costs_by_country
+# Make the repo root importable (same convention as v2/), so that util,
+# analysis_main, etc. resolve. Run from the repo root so that the
+# cwd-relative data/, plots/, cache/ paths keep working.
+parent_dir = str(pathlib.Path(__file__).parent.parent.resolve())
+sys.path.append(parent_dir)
+
+import analysis_main  # noqa: E402
+import util  # noqa: E402
+from analysis_country_specific import EU, G7, read_country_specific_scc_filtered  # noqa: E402
+from analysis_g7eu_fiscal_cost_table import get_costs_by_country  # noqa: E402
 
 analysis_main.ENABLE_COAL_EXPORT = 1
 assert analysis_main.ENABLE_BATTERY_SHORT

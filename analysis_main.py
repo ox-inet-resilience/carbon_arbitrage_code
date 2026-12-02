@@ -1776,9 +1776,9 @@ def make_carbon_arbitrage_opportunity_plot(relative_to_world_gdp=False):
         social_cost_zeros[scenario] = sc_zero
 
     # Same look as the nature paper 2026 figures (see
-    # analysis_nature_paper_2026.py): despined axes, outward ticks, no grid,
-    # dark grey ink. Scoped with rc_context so that the other plots in this
-    # module keep their style.
+    # nature_paper_2026/analysis_nature_paper_2026.py): despined axes, outward
+    # ticks, no grid, dark grey ink. Scoped with rc_context so that the other
+    # plots in this module keep their style.
     TEXT = "#1a1a1a"
     MUTED = "#6b6b6b"
     LINE_COLOR = "#1F5F96"
