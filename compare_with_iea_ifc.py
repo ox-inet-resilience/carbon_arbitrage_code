@@ -109,6 +109,53 @@ def main():
     with pd.option_context("display.width", 250, "display.max_columns", None):
         print(df)
     df.to_csv("plots/compare_with_iea_ifc.csv")
+    with open("plots/compare_with_iea_ifc.tex", "w") as f:
+        f.write(to_latex(rows, periods))
+
+
+def to_latex(rows, periods):
+    # 1 label column + 3 groups x 3 periods x 2 columns
+    period_header = " & ".join(
+        f"\\multicolumn{{2}}{{c}}{{{p}}}" for _ in range(3) for p in periods
+    )
+    sub_header = " & ".join(["L & U"] * 3 + ["E & No E"] * 6)
+    # Columns 2-7, 8-13, 14-19 for the groups; pairs within them for periods.
+    group_rules = " ".join(f"\\cmidrule(lr){{{2 + 6 * g}-{7 + 6 * g}}}" for g in range(3))
+    pair_rules = " ".join(f"\\cmidrule(lr){{{2 + 2 * i}-{3 + 2 * i}}}" for i in range(9))
+
+    def fmt_row(region, row):
+        values = [str(v) for v in row[:12]] + [f"{v}\\%" for v in row[12:]]
+        return region.replace("&", "\\&") + " & " + " & ".join(values) + " \\\\"
+
+    body = [fmt_row(r, row) for r, row in rows.items() if r != "Total"]
+    lines = [
+        "\\begin{table}[H]",
+        "\\caption{Comparison of our climate finance investment estimates to replace coal "
+        "with climate finance estimates to decarbonize the fossil fuel economy of the "
+        "International Energy Agency (IEA) and International Finance Corporation (IFC). "
+        "PV refers to present value. L refers to the lower and U the upper estimate. "
+        "E signifies that coal imports and exports are accounted for, while no E signifies "
+        "coal imports and exports are not accounted for.\\label{tab:IEAIFCComparison}}",
+        "\\resizebox{\\textwidth}{!}{",
+        "\\begin{tabular}{@{}l" + "r" * 18 + "@{}}",
+        "\\toprule \\toprule",
+        " & \\multicolumn{6}{c}{IEA \\& IFC Estimates (Fossil Economy)}"
+        " & \\multicolumn{6}{c}{Our estimates (Coal)}"
+        " & \\multicolumn{6}{c}{Our estimates as \\% of IEA-IFC} \\\\",
+        group_rules,
+        f" & {period_header} \\\\",
+        pair_rules,
+        f" & {sub_header} \\\\",
+        pair_rules,
+        *body,
+        "\\midrule",
+        fmt_row("Total", rows["Total"]),
+        "\\bottomrule",
+        "\\end{tabular}}",
+        "\\end{table}",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":
