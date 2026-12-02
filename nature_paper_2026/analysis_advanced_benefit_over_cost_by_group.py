@@ -34,6 +34,7 @@ import pathlib
 import sys
 
 import matplotlib.pyplot as plt
+import matplotlib.transforms as transforms
 import numpy as np
 import pandas as pd
 
@@ -44,6 +45,9 @@ parent_dir = str(pathlib.Path(__file__).parent.parent.resolve())
 sys.path.append(parent_dir)
 
 import analysis_main  # noqa: E402
+# Importing it applies the paper's figure style (that of
+# climate_finance_representations.png).
+import analysis_nature_paper_2026 as anp  # noqa: E402
 import util  # noqa: E402
 from analysis_country_specific import (  # noqa: E402
     prepare_level_development,
@@ -59,11 +63,12 @@ assert not analysis_main.ENABLE_BATTERY_GRID
 LAST_YEARS = [2030, 2050, 2100]
 START_YEAR = analysis_main.NGFS_PEG_YEAR + 1
 GLOBAL_SCC = util.social_cost_of_carbon  # $80/tCO2
-# (key in levels_map, label, color)
+# (key in levels_map, label, color): the blues of the level-of-development
+# panels of climate_finance_representations.png, darkest = most developed.
 GROUPS = [
-    ("Developed Countries", "Advanced countries", "#8c8c8c"),
-    ("Emerging Market Countries", "Emerging countries", "#4f7cac"),
-    ("Developing Countries", "Developing countries", "#7b5b9e"),
+    ("Developed Countries", "Advanced countries", "#1f5f96"),
+    ("Emerging Market Countries", "Emerging countries", "#5a9bcb"),
+    ("Developing Countries", "Developing countries", "#b7d4ea"),
 ]
 FINANCIER = "Developed Countries"
 NET = "--net" in sys.argv
@@ -74,8 +79,9 @@ if NET:
 else:
     FNAME = "advanced_benefit_over_cost_by_group"
     PUBLIC_SHARES = [1.0]
-    YLABEL = "Benefit to the Advanced countries / cost (%)"
-
+    # Drawn as a stacked fraction by stacked_ylabel, as the y-axis title of
+    # image_4.png. F = financier (Advanced countries), R = recipient group.
+    YLABEL = ("Benefits (F or R)", r"Costs (F $\longrightarrow$ R or R)", "%")
 
 def ratio(benefit, cost):
     if NET:
@@ -131,8 +137,10 @@ def compute():
 
 
 def plot(df):
-    fig = plt.figure(figsize=(12, 5.5 * len(PUBLIC_SHARES)))
-    subfigs = np.atleast_1d(fig.subfigures(len(PUBLIC_SHARES), 1, hspace=0.05))
+    fig = plt.figure(figsize=(12, 4.6 * len(PUBLIC_SHARES)))
+    subfigs = np.atleast_1d(fig.subfigures(len(PUBLIC_SHARES), 1, hspace=0.08))
+    letters = iter("abcdefghi")
+    first_axes = []
     for subfig, f in zip(subfigs, PUBLIC_SHARES):
         if NET:
             subfig.suptitle(
@@ -140,38 +148,88 @@ def plot(df):
                 "by the public sector",
                 x=0.01,
                 ha="left",
-                fontsize=17,
+                fontsize=12,
                 fontweight="bold",
             )
-        axs = subfig.subplots(1, len(LAST_YEARS))
-        plot_row(axs, df[df.public_share_of_investment_cost == f])
-        subfig.subplots_adjust(wspace=0.25, top=0.82 if NET else 0.9)
+        axs = subfig.subplots(1, len(LAST_YEARS), sharey=True)
+        plot_row(axs, df[df.public_share_of_investment_cost == f], letters)
+        subfig.subplots_adjust(wspace=0.15, top=0.8 if NET else 0.86)
+        first_axes.append(axs[0])
+    if not NET:
+        # Placed in pixels, so only once the layout is final.
+        fig.canvas.draw()
+        for ax in first_axes:
+            stacked_ylabel(ax, *YLABEL)
     util.savefig(FNAME, tight=True)
     plt.close()
 
 
-def plot_row(axs, df):
+def plot_row(axs, df, letters):
     x = np.arange(len(GROUPS))
     for ax, ly in zip(axs, LAST_YEARS):
         sub = df[df.period == f"{START_YEAR}-{ly}"].set_index("recipient_group")
         values = [sub.loc[label, "ratio_pct"] for _, label, _ in GROUPS]
-        bars = ax.bar(x, values, width=0.6, color=[c for _, _, c in GROUPS])
-        ax.bar_label(bars, fmt="%.1f", padding=3, fontsize=11)
+        bars = ax.bar(
+            x,
+            values,
+            width=0.6,
+            color=[c for _, _, c in GROUPS],
+            edgecolor="black",
+            linewidth=1.2,
+        )
+        ax.bar_label(bars, fmt="%.1f", padding=3)
         # Room for the value labels at the end of the bars.
         ax.margins(y=0.1)
         ax.set_xticks(x, [label.replace(" ", "\n") for _, label, _ in GROUPS])
-        ax.axhline(0, color="#404040", linewidth=1.2)
-        if not NET:
+        ax.tick_params(axis="x", length=0)
+        if NET:
+            ax.axhline(0, color=anp.TEXT, linewidth=0.8)
+        else:
             # Break-even: benefit = cost.
-            ax.axhline(100, color="#404040", linewidth=1.8, linestyle="--")
-        ax.set_axisbelow(True)
-        ax.grid(axis="y", color="#d9d9d9")
-        for side in ["top", "right", "left", "bottom"]:
-            ax.spines[side].set_visible(False)
-        ax.tick_params(axis="x", length=0, labelsize=11)
-        ax.tick_params(axis="y", length=0)
-        ax.set_title(f"{START_YEAR}-{ly}", loc="left", fontsize=18, pad=12)
-    axs[0].set_ylabel(YLABEL)
+            ax.axhline(
+                100, color=anp.MUTED, linewidth=1.2, linestyle="--", zorder=0
+            )
+        ax.set_title(f"{START_YEAR}-{ly}", pad=10)
+        anp.add_panel_letter(ax, next(letters))
+    if not NET:
+        axs[0].set_ylim(bottom=0)
+    if NET:
+        axs[0].set_ylabel(YLABEL)
+
+
+def stacked_ylabel(ax, num, den, unit, fontsize=12, gap=3):
+    """y-axis title as a fraction, num over den, with a rule between them,
+    and unit after it (read bottom to top). Measured on the drawn figure, but
+    placed in points from the axes, so that it survives savefig's own dpi and
+    tight bounding box."""
+    fig = ax.figure.figure  # the root figure, for subfigures
+    renderer = fig.canvas.get_renderer()
+    px = fig.dpi / 72  # pixels per point
+    # Points from the y-axis spine to the far edge of the tick labels.
+    x_ticks = (ax.yaxis.get_tightbbox(renderer).x0 - ax.bbox.x0) / px
+
+    def at(dx, dy=0):
+        return transforms.offset_copy(
+            ax.transAxes, fig=fig, x=dx, y=dy, units="points"
+        )
+
+    kw = dict(rotation=90, ha="right", va="center", fontsize=fontsize,
+              clip_on=False)
+    t_den = ax.text(0, 0.5, den, transform=at(x_ticks - 2 * gap), **kw)
+    t_num = ax.text(0, 0.5, num, **kw)
+    w_den = t_den.get_window_extent(renderer).width / px
+    x_rule = x_ticks - 2 * gap - w_den - gap
+    t_num.set_transform(at(x_rule - gap))
+    half = max(t_den.get_window_extent(renderer).height,
+               t_num.get_window_extent(renderer).height) / px / 2
+    # The rule, 2 * half points long: each end has its own offset.
+    ax.annotate("", xy=(0, 0.5), xycoords=at(x_rule, -half),
+                xytext=(0, 0.5), textcoords=at(x_rule, half),
+                arrowprops=dict(arrowstyle="-", color=anp.TEXT, linewidth=0.8,
+                                shrinkA=0, shrinkB=0),
+                annotation_clip=False)
+    ax.text(0, 0.5, unit, transform=at(x_rule, half + 2 * gap), rotation=90,
+            ha="center", va="bottom", fontsize=fontsize, clip_on=False)
 
 
 def main():
