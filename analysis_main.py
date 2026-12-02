@@ -80,6 +80,48 @@ INVESTMENT_COST_DIVIDER = 1
 ENABLE_BATTERY_SHORT = True
 ENABLE_BATTERY_LONG = True
 ENABLE_BATTERY_GRID = False
+# Grid extension cost mode: "pessimistic" (the whole i_grid_s2), "bau"
+# (i_grid_s2 minus a BAU grid investment) or "phaseout" (not implemented yet).
+BATTERY_GRID_SCENARIO = "phaseout"
+
+# Sensitivity analysis options (re-added from the pre-2024 code; the defaults
+# leave the main results unchanged).
+#
+# s2 = "Halt to coal production" needs no extra computation: it is the
+# "2DII + Current Policies  Scenario" column of run_cost1's output (benefit =
+# all CPS emissions, costs = replacing all CPS coal production).
+S2_SCENARIO_CONDITIONS = {
+    "Net Zero 2050 (NGFS global scenario)": "2022-{last_year} 2DII + Net Zero 2050 Scenario",
+    "Halt to coal production": "2022-{last_year} 2DII + Current Policies  Scenario",
+}
+# If enabled, the renewable investment cost is LCOE (with learning, see
+# get_lcoe) times the avoided coal electricity, instead of the capacity-based
+# InvestmentCostNewMethod. There is no residual benefit in this mode
+# (removed in 7f0cdfb "breaking: Remove renewable cost old method").
+ENABLE_LCOE_PROXY = 0
+# Fraction of the coal replacement that is done by a non-renewable technology
+# (natural gas or nuclear). None means disabled. The remaining
+# (1 - WEIGHT_GAS) is solar/wind with the RENEWABLE_WEIGHTS split. E.g. 0.1
+# for "45% solar, 45% wind, 10% gas", 1/3 for "33% solar, 33% wind, 33% gas",
+# 1.0 for "100% gas". (Removed in 21126f0 "breaking: Remove gas calculation".)
+WEIGHT_GAS = None
+# "gas" or "nuclear". Nuclear uses the same code path, with a different LCOE
+# and zero emissions (25057bb "Implement switching to nuclear").
+NONRENEWABLE_TECH = "gas"
+# In $/MWh. Alternative nuclear LCOEs that were considered: 90, 185.
+NONRENEWABLE_LCOE = {"gas": 69.8, "nuclear": 70}
+# How the renewable (1 - WEIGHT_GAS) part of the investment cost is computed
+# when WEIGHT_GAS is set:
+# - "lcoe_no_learning": constant global_lcoe_average ($/MWh) times the
+#   discounted avoided coal electricity. This is what the original
+#   gas/nuclear implementation did (it always replaced the investment cost by
+#   the LCOE-based one, and get_lcoe asserted WEIGHT_GAS is None, i.e. no LCOE
+#   learning), and it reproduces the sensitivity table.
+# - "lcoe": LCOE with learning (get_lcoe), as in ENABLE_LCOE_PROXY.
+# - "new_method": the capacity-based InvestmentCostNewMethod.
+# In all cases the renewable residual benefit is kept unscaled, as in the
+# original implementation.
+WEIGHT_GAS_RENEWABLE_COST = "lcoe_no_learning"
 
 print("Renewable degradation:", ENABLE_RENEWABLE_GRADUAL_DEGRADATION)
 print("30 year lifespan:", ENABLE_RENEWABLE_30Y_LIFESPAN)
@@ -90,6 +132,8 @@ print("Sector included", SECTOR_INCLUDED)
 print("BENEFIT NET GROWTH", ENABLE_BENEFIT_NET_GROWTH)
 print("BATTERY_SHORT", ENABLE_BATTERY_SHORT)
 print("BATTERY_LONG", ENABLE_BATTERY_LONG)
+print("LCOE proxy", ENABLE_LCOE_PROXY)
+print("WEIGHT_GAS", WEIGHT_GAS, NONRENEWABLE_TECH)
 
 
 assert ENABLE_RENEWABLE_GRADUAL_DEGRADATION or ENABLE_RENEWABLE_30Y_LIFESPAN
@@ -118,6 +162,22 @@ def set_matplotlib_tick_spacing(tick_spacing):
 ngfss = util.read_ngfs_coal_and_power()
 
 df, nonpower_coal, power_coal = util.read_masterdata()
+
+_weighted_emissions_factor_gas_cache = None
+
+
+def get_weighted_emissions_factor_nonrenewable():
+    # In tCO2/tce. Only used when WEIGHT_GAS is not None.
+    global _weighted_emissions_factor_gas_cache
+    if NONRENEWABLE_TECH == "nuclear":
+        return 0.0
+    assert NONRENEWABLE_TECH == "gas", NONRENEWABLE_TECH
+    if _weighted_emissions_factor_gas_cache is None:
+        _weighted_emissions_factor_gas_cache = (
+            util.calculate_weighted_emissions_factor_gas(df)
+        )
+    return _weighted_emissions_factor_gas_cache
+
 
 # Reduce df to have companies only that do coal (both power and nonpower).
 # Note that these companies may have non-coal rows.
@@ -252,6 +312,7 @@ def calculate_cost1_info(
     residual_emissions=0.0,
     residual_production=0.0,
     final_cost_new_method=None,
+    cost_gas_investment=0.0,
 ):
     if INVESTMENT_COST_DIVIDER > 1:
         array_of_cost_discounted_investment = divide_array_of_mixed_objs(
@@ -391,7 +452,27 @@ def calculate_cost1_info(
 
     # Costs of avoiding coal emissions
     assert cost_discounted_investment >= 0
-    cost_discounted = cost_discounted_revenue + cost_discounted_investment
+    if WEIGHT_GAS is None:
+        cost_discounted = cost_discounted_revenue + cost_discounted_investment
+    else:
+        # Take into account of gas/nuclear, when enabled.
+        # The unit is tCO2/tce * (Gtce)
+        # We multiply by 1e9 to go from Gtce to tce
+        emissions_gas = (
+            get_weighted_emissions_factor_nonrenewable()
+            * total_production_avoided
+            * 1e9
+        )
+        # We divide by 1e12 to get trilllion USD
+        benefit_non_discounted -= (
+            WEIGHT_GAS * social_cost_of_carbon * emissions_gas / 1e12
+        )
+        weight_non_gas = 1 - WEIGHT_GAS
+        cost_discounted = (
+            cost_discounted_revenue
+            + weight_non_gas * cost_discounted_investment
+            + cost_gas_investment
+        )
 
     # Equation 1 in the paper
     net_benefit = benefit_non_discounted - cost_discounted
@@ -743,9 +824,7 @@ class InvestmentCostNewMethod:
             # 4.14 is in $/GJ
             _cgrid = 4.14
             i_grid_s2 = total_R * _cgrid
-            grid_scenario = "pessimistic"
-            grid_scenario = "bau"
-            grid_scenario = "phaseout"
+            grid_scenario = BATTERY_GRID_SCENARIO
             if grid_scenario == "pessimistic":
                 ic_battery_grid = i_grid_s2
             elif grid_scenario == "bau":
@@ -973,7 +1052,12 @@ def get_cost_including_ngfs_revenue(
     fraction_increase_after_peg_year,
     non_discounted_2022_to_pegyear,
     discounted_2022_to_pegyear,
+    rev_ren="revenue",
 ):
+    # rev_ren is "revenue" (opportunity cost), "renewable" (LCOE proxy for the
+    # renewable investment cost, ENABLE_LCOE_PROXY), or "MWh" (avoided coal
+    # electricity in MWh, used for the WEIGHT_GAS investment cost).
+    assert rev_ren in ["revenue", "renewable", "MWh"], rev_ren
     if scenario == "Net Zero 2050":
         # If the scenario is NZ2050, the 2022-NGFS_PEG_YEAR values are
         # force-set to 0, because the diff of s2-s1 in
@@ -1003,6 +1087,11 @@ def get_cost_including_ngfs_revenue(
         coal_production_by_country = grouped[f"_{year}"].sum()
         in_gj = _convert2GJ(coal_production_by_country)
 
+        if rev_ren == "renewable":
+            return util.GJ2MWh(in_gj) * get_lcoe(scenario, year)
+        if rev_ren == "MWh":
+            return util.GJ2MWh(in_gj)
+
         # In this case, the energy-type-specific is coal
         # aup is the same across the df rows anyway
         if len(_df) > 0:
@@ -1015,6 +1104,8 @@ def get_cost_including_ngfs_revenue(
     _c_sum_nonpower = calculate_cost("Coal", NGFS_PEG_YEAR)
     _c_sum_power = calculate_cost("Power", NGFS_PEG_YEAR)
     lcoe_peg_year = None
+    if rev_ren == "renewable":
+        lcoe_peg_year = get_lcoe(scenario, NGFS_PEG_YEAR)
     for y, fraction_increase_np in fraction_increase_after_peg_year["Coal"].items():
         if (last_year == MID_YEAR) and y > MID_YEAR:
             break
@@ -1041,6 +1132,9 @@ def get_cost_including_ngfs_revenue(
             v_p = fraction_increase_after_peg_year["Power"][y]
         # discount and v are scalar
         _c_sum_v = (_c_sum_nonpower * v_np).add(_c_sum_power * v_p, fill_value=0.0)
+        if rev_ren == "renewable":
+            # Rescale to factor in LCOE learning
+            _c_sum_v *= get_lcoe(scenario, y) / lcoe_peg_year
         if (scenario == "Net Zero 2050") and y <= 2026:
             # Sanity check, because we will use masterdata for CPS
             # here.
@@ -1253,6 +1347,8 @@ def generate_cost1_output(
         cost_2022_to_pegyear_discounted_revenue = []
         cost_2022_to_pegyear_non_discounted_renewable = []
         cost_2022_to_pegyear_discounted_renewable = []
+        cost_2022_to_pegyear_non_discounted_mwh = []
+        cost_2022_to_pegyear_discounted_mwh = []
         cost_new_method = InvestmentCostNewMethod()
         for year in years_masterdata_up_to_peg:
             if year <= original_ngfs_peg_year:
@@ -1263,6 +1359,8 @@ def generate_cost1_output(
                 cost_2022_to_pegyear_discounted_revenue.append(0.0)
                 cost_2022_to_pegyear_non_discounted_renewable.append(0.0)
                 cost_2022_to_pegyear_discounted_renewable.append(0.0)
+                cost_2022_to_pegyear_non_discounted_mwh.append(0.0)
+                cost_2022_to_pegyear_discounted_mwh.append(0.0)
                 deltaP = 0.0
                 discount = 0.0
                 cost_new_method.calculate_investment_cost(deltaP, year, discount)
@@ -1300,6 +1398,9 @@ def generate_cost1_output(
             cost_2022_to_pegyear_discounted_revenue.append(discount * _c)
             cost_2022_to_pegyear_non_discounted_renewable.append(_c_renewable)
             cost_2022_to_pegyear_discounted_renewable.append(discount * _c_renewable)
+            _mwh = util.GJ2MWh(deltaP_np.add(deltaP_p, fill_value=0.0))
+            cost_2022_to_pegyear_non_discounted_mwh.append(_mwh)
+            cost_2022_to_pegyear_discounted_mwh.append(discount * _mwh)
 
             cost_new_method.calculate_investment_cost(
                 deltaP_np.add(deltaP_p), year, discount
@@ -1430,6 +1531,67 @@ def generate_cost1_output(
                 cost_new_method,
             )
 
+            lcoe_proxy_args = (
+                original_ngfs_peg_year,
+                _df_nonpower,
+                _df_power,
+                rho,
+                fraction_increase_after_peg_year_CPS,
+                scenario,
+                last_year,
+                fraction_increase_after_peg_year,
+            )
+            if WEIGHT_GAS is not None:
+                assert WEIGHT_GAS_RENEWABLE_COST in [
+                    "lcoe_no_learning",
+                    "lcoe",
+                    "new_method",
+                ], WEIGHT_GAS_RENEWABLE_COST
+            if ENABLE_LCOE_PROXY or (
+                WEIGHT_GAS is not None and WEIGHT_GAS_RENEWABLE_COST == "lcoe"
+            ):
+                # LCOE as proxy for the renewable investment cost.
+                # final_cost_new_method is kept only for the yearly battery
+                # breakdown.
+                (
+                    cost_non_discounted_investment,
+                    cost_discounted_investment,
+                ) = get_cost_including_ngfs_revenue(
+                    *lcoe_proxy_args,
+                    cost_2022_to_pegyear_non_discounted_renewable,
+                    cost_2022_to_pegyear_discounted_renewable,
+                    rev_ren="renewable",
+                )
+                if ENABLE_LCOE_PROXY:
+                    residual_emissions = 0.0
+                    residual_production = 0.0
+
+            # For gas/nuclear sensitivity analysis
+            if WEIGHT_GAS is None:
+                cost_gas_investment = 0.0
+            else:
+                non_discounted_mwh, discounted_mwh = get_cost_including_ngfs_revenue(
+                    *lcoe_proxy_args,
+                    cost_2022_to_pegyear_non_discounted_mwh,
+                    cost_2022_to_pegyear_discounted_mwh,
+                    rev_ren="MWh",
+                )
+                # In MWh
+                discounted_production = sum_array_of_mixed_objs(discounted_mwh)
+                if WEIGHT_GAS_RENEWABLE_COST == "lcoe_no_learning":
+                    cost_non_discounted_investment = [
+                        e * global_lcoe_average for e in non_discounted_mwh
+                    ]
+                    cost_discounted_investment = [
+                        e * global_lcoe_average for e in discounted_mwh
+                    ]
+                cost_gas_investment = (
+                    NONRENEWABLE_LCOE[NONRENEWABLE_TECH]
+                    * WEIGHT_GAS
+                    * discounted_production
+                    / 1e12
+                )
+
             if ENABLE_COAL_EXPORT:
                 from coal_export.common import modify_array_based_on_coal_export
 
@@ -1459,6 +1621,7 @@ def generate_cost1_output(
                     residual_emissions=residual_emissions,
                     residual_production=residual_production,
                     final_cost_new_method=final_cost_new_method,
+                    cost_gas_investment=cost_gas_investment,
                 )
                 out[text] = cost1_info
                 out_yearly[text] = yearly_info
