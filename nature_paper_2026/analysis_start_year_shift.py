@@ -26,6 +26,13 @@ opportunity cost, renewable build-out) is gap(y) - gap(S), starting from 0 at
 the start year S. Everything before the start year is treated as in the
 delayed case.
 
+Every case is run with battery storage costs off and on. For each, the
+paper's LaTeX table (tab:npv_scenarios) is printed and written to
+output/start_year_shift_battery_{off,on}.tex. Its three panels are: start 2024
+discounted to 2022; start 2028 discounted to 2026 (delayed: same annual
+emission avoidance from 2028 onward); start 2028 discounted to 2026 (grafted:
+same emission reduction rate as the 2024 start).
+
 Run from the repo root: python nature_paper_2026/analysis_start_year_shift.py
 """
 
@@ -45,7 +52,6 @@ import processed_revenue  # noqa: E402
 import util  # noqa: E402
 
 END_YEARS = [2030, 2040, 2050, 2070, 2100]
-# (start year, discount base year)
 # (start year, discount base year, mode)
 CASES = [
     (2024, 2022, "delayed"),
@@ -185,9 +191,66 @@ def print_difference_tables(output):
             )
 
 
-if __name__ == "__main__":
-    rho = util.calculate_rho(processed_revenue.beta, rho_mode=am.RHO_MODE)
-    print(f"rho = {rho:.4f}, SCC = {am.social_cost_of_carbon}")
+LATEX_END_YEARS = [2030, 2050, 2070, 2100]
+LATEX_ORIGINAL = "start 2024, discounted to 2022"
+LATEX_DELAYED = "start 2028, discounted to 2026"
+LATEX_GRAFTED = "start 2028, discounted to 2026, grafted"
+
+LATEX_HEADER = r"""% Requires in preamble: \usepackage{booktabs, array, float, graphicx}
+\newcolumntype{P}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{N}[1]{>{\centering\arraybackslash\bfseries\boldmath}p{#1}} % bold NPV columns (incl. minus signs)
+% #1 = number of columns spanned, #2 = combined width of those data columns, #3 = header text
+\newcommand{\grouphead}[3]{\multicolumn{#1}{>{\centering\arraybackslash}p{\dimexpr #2+#1\tabcolsep*2-2\tabcolsep\relax}}{#3}}
+
+\begin{table}[H]
+\caption{Net present value (NPV), benefits ($B$) and costs ($C$) of decarbonization under different start dates and time horizons.\label{tab:npv_scenarios}}
+\vspace{\baselineskip}
+\centering
+\resizebox{\textwidth}{!}{
+\begin{tabular}{l N{1.2cm}P{1.1cm}P{1.1cm} N{1.8cm}P{1.1cm}P{1.1cm}P{1.1cm} N{1.8cm}P{1.1cm}P{1.1cm}P{1.1cm}}
+\toprule \toprule \addlinespace[6pt]
+     & \grouphead{3}{3.4cm}{Decarbonization start 2024\par\vspace{\baselineskip}($\tau = t_{2022} + 2$)}
+     & \grouphead{4}{5.1cm}{Decarbonization start 2028\par\vspace{\baselineskip}($\tau = t_{2026} + 2$)\par\vspace{\baselineskip}\textit{Same annual emission avoidance from 2028 onward}}
+     & \grouphead{4}{5.1cm}{Decarbonization start 2028\par\vspace{\baselineskip}($\tau = t_{2026} + 2$)\par\vspace{\baselineskip}\textit{Same emission reduction rate as 2024 start (lower annual emissions from 2028 onward, since same rate, but delayed start)}} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-8} \cmidrule(lr){9-12}
+$T$  & NPV    & $B$    & $C$    & NPV difference & NPV    & $B$    & $C$    & NPV difference & NPV    & $B$    & $C$   \\ \midrule \addlinespace[6pt]
+"""
+
+LATEX_FOOTER = r"""\bottomrule
+\end{tabular}}
+\end{table}
+"""
+
+
+def _fmt(x):
+    s = f"{x:.2f}"
+    return f"$-${s[1:]}" if s.startswith("-") else s
+
+
+def latex_table(output, battery):
+    lines = [f"% Battery storage costs: {'on' if battery else 'off'}\n", LATEX_HEADER]
+    for last_year in LATEX_END_YEARS:
+        cells = [str(last_year)]
+        o = output[LATEX_ORIGINAL][last_year]
+        cells += [_fmt(o["NPV incl. residual"]), _fmt(o["PV benefits incl. residual"]),
+                  _fmt(o["PV costs"])]
+        for label in (LATEX_DELAYED, LATEX_GRAFTED):
+            r = output[label][last_year]
+            cells += [_fmt(r["NPV difference vs original"]),
+                      _fmt(r["NPV incl. residual"]),
+                      _fmt(r["PV benefits incl. residual"]), _fmt(r["PV costs"])]
+        lines.append(" & ".join(cells) + " \\\\\n")
+    lines.append(LATEX_FOOTER)
+    return "".join(lines)
+
+
+def set_battery(enabled):
+    am.ENABLE_BATTERY_SHORT = enabled
+    am.ENABLE_BATTERY_LONG = enabled
+    am.ENABLE_BATTERY_GRID = False
+
+
+def run_all(rho):
     yearly_by_start = {}
     output = {}
     original = None
@@ -209,9 +272,24 @@ if __name__ == "__main__":
         for last_year, row in table.items():
             print(f"| {last_year} | " + " | ".join(f"{row[c]:.2f}" for c in cols) + " |")
     print_difference_tables(output)
+    return output, yearly_by_start
 
+
+if __name__ == "__main__":
+    rho = util.calculate_rho(processed_revenue.beta, rho_mode=am.RHO_MODE)
+    print(f"rho = {rho:.4f}, SCC = {am.social_cost_of_carbon}")
     os.makedirs("output", exist_ok=True)
+    all_results = {"rho": rho}
+    for battery in [False, True]:
+        name = f"battery {'on' if battery else 'off'}"
+        print(f"\n## {name}")
+        set_battery(battery)
+        output, yearly_by_start = run_all(rho)
+        all_results[name] = {"summary": output, "yearly": yearly_by_start}
+        tex = latex_table(output, battery)
+        print("\n" + tex)
+        with open(f"output/start_year_shift_battery_{'on' if battery else 'off'}.tex", "w") as fp:
+            fp.write(tex)
+
     with open("output/start_year_shift.json", "w") as fp:
-        json.dump(
-            {"rho": rho, "summary": output, "yearly": yearly_by_start}, fp, indent=1
-        )
+        json.dump(all_results, fp, indent=1)
