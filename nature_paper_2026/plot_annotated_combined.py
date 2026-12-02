@@ -119,12 +119,12 @@ def panel_a(ax, data):
                 linewidth=anp.LINEWIDTH, zorder=3)
 
 
-def tau_formula(ax, x_arrow, y_hi, s2, x_text):
+def tau_formula(ax, x_arrow, y_hi, s2, x_text, c_s2):
     """The Delta E_tau definition, above S1 rather than inside the AE area (it
     is one year's gap, not avoided emissions), linked by a line to the arrow
     that draws that gap, as the MAE formulas are linked to their area.
 
-    E^{S_1} in red and E^{S_2} in green. Mathtext cannot colour part of a
+    E^{S_1} and E^{S_2} in the colours of their labels by the arrow. Mathtext cannot colour part of a
     string, so the formula is a row of pieces, aligned on their baselines.
     """
     pieces = [
@@ -132,7 +132,7 @@ def tau_formula(ax, x_arrow, y_hi, s2, x_text):
         (r"$=$", anp.TEXT),
         (r"$E^{S_1}_{\tau}$", C_CP),
         (r"$-$", anp.TEXT),
-        (rf"$E^{{{s2}}}_{{\tau}}$", C_AVOIDED),
+        (rf"$E^{{{s2}}}_{{\tau}}$", c_s2),
     ]
     row = HPacker(
         children=[TextArea(t, textprops=dict(color=c, fontsize=11))
@@ -171,7 +171,7 @@ def panel_b(ax, data, years, cp, nz):
     gap_arrow(ax, 2050, cp[i], nz[i], C_CP, C_NZ,
               r"$E^{S_1}_{\tau}$", r"$E^{S_2}_{\tau}$")
     total = (cp - nz)[years >= START].sum()
-    tau_formula(ax, 2050, cp[i], "S_2", 2036)
+    tau_formula(ax, 2050, cp[i], "S_2", 2036, C_NZ)
     ae_block(ax, years, nz, cp, 2050, END,
              r"AE: $\Delta E = \sum_{\tau=t_{2024}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
              f"$\\approx$ {total:,.0f} GtCO$_2$")
@@ -189,7 +189,7 @@ def panel_c(ax, data, years, cp, nz):
     gap = cp - nz
     total = gap[years >= DELAY].sum()
     lost = gap[(years >= START) & (years < DELAY)].sum()
-    tau_formula(ax, END, cp[-1], "S_2", 2087)
+    tau_formula(ax, END, cp[-1], "S_2", 2087, C_NZ)
     ae_block(ax, years, nz, cp, DELAY, END,
              r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
              f"$\\approx$ {total:,.0f} GtCO$_2$")
@@ -217,7 +217,7 @@ def panel_d(ax, data, years, cp, nz, mod):
     total = (cp - mod)[years >= DELAY].sum()
     lost_early = (cp - nz)[(years >= START) & (years < DELAY)].sum()
     lost_late = (mod - nz)[years >= DELAY].sum()
-    tau_formula(ax, END, cp[-1], "S_2^*", 2087)
+    tau_formula(ax, END, cp[-1], "S_2^*", 2087, C_MOD)
     ae_block(ax, years, mod, cp, DELAY, END,
              r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2^*}_{\tau}$",
              f"$\\approx$ {total:,.0f} GtCO$_2$")
