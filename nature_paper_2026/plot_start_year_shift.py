@@ -31,6 +31,8 @@ CP = "Current Policies "
 NZ = "Net Zero 2050"
 DELAYED = f"Net Zero 2050,\nphase-out starting {START_YEAR}"
 DELAYED_COLOR = "#5A9BCB"
+GRAFTED = f"Net Zero 2050 grafted onto\nCurrent Policies at {START_YEAR}"
+GRAFTED_COLOR = "#7B5EA7"
 
 
 def delayed_trajectory(series):
@@ -39,6 +41,24 @@ def delayed_trajectory(series):
     cp = np.interp(years, series[CP]["x"], series[CP]["y"])
     nz = np.interp(years, series[NZ]["x"], series[NZ]["y"])
     y = np.where(years < START_YEAR, cp, nz)
+    # Add the Current Policies value at the start year just before the NZ2050
+    # one, so that the drop is drawn vertically at the start year.
+    i = int(np.where(years == START_YEAR)[0][0])
+    x = np.insert(years, i, START_YEAR)
+    y = np.insert(y, i, cp[i])
+    return {"x": x.tolist(), "y": y.tolist()}
+
+
+def grafted_trajectory(series):
+    # Same as delayed_trajectory, but instead of jumping down to NZ2050 at the
+    # start year, the NZ2050 path is shifted upward so that it starts from the
+    # Current Policies value at the start year (continuous line).
+    years = np.arange(series[CP]["x"][0], series[CP]["x"][-1] + 1)
+    cp = np.interp(years, series[CP]["x"], series[CP]["y"])
+    nz = np.interp(years, series[NZ]["x"], series[NZ]["y"])
+    i = int(np.where(years == START_YEAR)[0][0])
+    offset = cp[i] - nz[i]
+    y = np.where(years < START_YEAR, cp, nz + offset)
     return {"x": years.tolist(), "y": y.tolist()}
 
 
@@ -49,7 +69,10 @@ def main():
     emissions = dict(data["emissions"])
     production[DELAYED] = delayed_trajectory(data["production"])
     emissions[DELAYED] = delayed_trajectory(data["emissions"])
+    production[GRAFTED] = grafted_trajectory(data["production"])
+    emissions[GRAFTED] = grafted_trajectory(data["emissions"])
     anp.SCENARIO_COLORS[DELAYED] = DELAYED_COLOR
+    anp.SCENARIO_COLORS[GRAFTED] = GRAFTED_COLOR
 
     fig, ax = plt.subplots(figsize=(7, 4.5))
     ax2 = anp.plot_production_and_emissions(ax, production, emissions, "World")
