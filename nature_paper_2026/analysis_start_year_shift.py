@@ -17,6 +17,15 @@ For a later start year:
   not discounted in the model (emissions avoided times a constant social cost
   of carbon).
 
+Grafted variant (mode "grafted"): instead of jumping down to NZ2050 at the
+start year, the NZ2050 path is shifted upward so that it starts from Current
+Policies at the start year: from the start year onward, the NGFS NZ2050
+fractional change (relative to the peg year, per sector) becomes
+NZ(y) + [CP(S) - NZ(S)]. So every BAU - NZ2050 gap (production, emissions,
+opportunity cost, renewable build-out) is gap(y) - gap(S), starting from 0 at
+the start year S. Everything before the start year is treated as in the
+delayed case.
+
 Run from the repo root: python nature_paper_2026/analysis_start_year_shift.py
 """
 
@@ -37,9 +46,17 @@ import util  # noqa: E402
 
 END_YEARS = [2030, 2040, 2050, 2070, 2100]
 # (start year, discount base year)
-CASES = [(2024, 2022), (2028, 2026), (2028, 2027)]
+# (start year, discount base year, mode)
+CASES = [
+    (2024, 2022, "delayed"),
+    (2028, 2026, "delayed"),
+    (2028, 2027, "delayed"),
+    (2028, 2026, "grafted"),
+    (2028, 2027, "grafted"),
+]
 
 _START_YEAR = 2024
+_MODE = "delayed"
 _original_calculate_investment_cost = am.InvestmentCostNewMethod.calculate_investment_cost
 
 
@@ -54,11 +71,30 @@ am.InvestmentCostNewMethod.calculate_investment_cost = (
     _calculate_investment_cost_delayed
 )
 
+_original_calculate_ngfs_fractional_increase = util.calculate_ngfs_fractional_increase
 
-def run_yearly(start_year):
+
+def _calculate_ngfs_fractional_increase_grafted(ngfss, sector, scenario, start_year):
+    out = _original_calculate_ngfs_fractional_increase(
+        ngfss, sector, scenario, start_year
+    )
+    if _MODE != "grafted" or scenario != "Net Zero 2050":
+        return out
+    cp = _original_calculate_ngfs_fractional_increase(
+        ngfss, sector, "Current Policies ", start_year
+    )
+    offset = cp[_START_YEAR] - out[_START_YEAR]
+    return {y: v + offset if y >= _START_YEAR else v for y, v in out.items()}
+
+
+util.calculate_ngfs_fractional_increase = _calculate_ngfs_fractional_increase_grafted
+
+
+def run_yearly(start_year, mode="delayed"):
     """Return yearly costs (discounted to 2022) and benefits for each end year."""
-    global _START_YEAR
+    global _START_YEAR, _MODE
     _START_YEAR = start_year
+    _MODE = mode
     f = am.floatify_array_of_mixed_objs
     results = {}
     for last_year in END_YEARS:
@@ -155,16 +191,18 @@ if __name__ == "__main__":
     yearly_by_start = {}
     output = {}
     original = None
-    for start_year, base_year in CASES:
-        if start_year not in yearly_by_start:
-            yearly_by_start[start_year] = run_yearly(start_year)
-        table = summarize(yearly_by_start[start_year], rho, base_year)
-        if (start_year, base_year) == CASES[0]:
-            original = summarize(yearly_by_start[start_year], rho, base_year)
+    for start_year, base_year, mode in CASES:
+        key = str(start_year) if mode == "delayed" else f"{start_year} {mode}"
+        if key not in yearly_by_start:
+            yearly_by_start[key] = run_yearly(start_year, mode)
+        table = summarize(yearly_by_start[key], rho, base_year)
+        if (start_year, base_year, mode) == CASES[0]:
+            original = summarize(yearly_by_start[key], rho, base_year)
         add_difference(table, original)
-        label = f"start {start_year}, discounted to {base_year}"
+        suffix = "" if mode == "delayed" else f", {mode}"
+        label = f"start {start_year}, discounted to {base_year}{suffix}"
         output[label] = table
-        print(f"\n### Start {start_year}, costs discounted to {base_year}")
+        print(f"\n### Start {start_year}, costs discounted to {base_year}{suffix}")
         cols = MAIN_TABLE_COLUMNS
         print("| End | " + " | ".join(cols) + " |")
         print("|---" * (len(cols) + 1) + "|")
