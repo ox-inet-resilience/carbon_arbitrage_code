@@ -42,7 +42,6 @@ START = 2024  # t_2024: first year the scenarios differ
 DELAY = 2028  # delayed start of the phase-out
 END = 2100  # T
 YMAX = 24
-FORMULA = dict(fontsize=11, color=anp.TEXT, zorder=8)
 # White backing so a formula stays legible over the hatching.
 BACKING = dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=0.85)
 
@@ -88,10 +87,10 @@ def avoided(ax, years, lo, hi, start):
               alpha=0.75, zorder=2)
 
 
-def missed(ax, years, lo, hi, start, end):
+def missed(ax, years, lo, hi, start, end, hatch="////"):
     m = (years >= start) & (years <= end)
     ax.fill_between(years[m], lo[m], hi[m], facecolor="none", edgecolor=C_MISSED,
-                    hatch="////", linewidth=0, zorder=2)
+                    hatch=hatch, linewidth=0, zorder=2)
 
 
 def gap_arrow(ax, x, y_hi, y_lo, c_hi, c_lo, lab_hi, lab_lo):
@@ -104,14 +103,6 @@ def gap_arrow(ax, x, y_hi, y_lo, c_hi, c_lo, lab_hi, lab_lo):
                           (y_lo + 0.5, lab_lo, c_lo, "bottom")]:
         ax.text(x - 1.2, y, lab, color=c, ha="right", va=va, fontsize=11,
                 bbox=BACKING, zorder=7)
-
-
-def sum_formula(ax, x, y, eq, value, color=anp.TEXT, dy=2.9):
-    """A summation and, under it, its value: two texts, since one multi-line
-    mathtext string lets the summation's lower limit run into the next line."""
-    kw = dict(color=color, fontsize=11, va="center", bbox=BACKING, zorder=8)
-    ax.text(x, y, eq, **kw)
-    ax.text(x, y - dy, value, **kw)
 
 
 def year_mark(ax, x, y, label, color=C_AVOIDED, ha="right"):
@@ -127,6 +118,21 @@ def panel_a(ax, data):
                 linewidth=anp.LINEWIDTH, zorder=3)
 
 
+# Half the width of the widest line of ae_block (the AE sum), in years.
+AE_HALF_WIDTH = 15.5
+
+
+def ae_block(ax, x_arrow, y_mid, eq_tau, eq_sum, value, side):
+    """The Delta E_tau definition, the AE sum and its value, each line centred,
+    the block beside the arrow at x_arrow (side = +1 right of it, -1 left of
+    it) and centred on y_mid, the arrow's midpoint."""
+    x = x_arrow + side * (AE_HALF_WIDTH + 1.5)
+    kw = dict(color=anp.TEXT, fontsize=11, ha="center", va="center",
+              bbox=BACKING, zorder=8)
+    for dy, text in [(3.5, eq_tau), (0, eq_sum), (-2.9, value)]:
+        ax.text(x, y_mid + dy, text, **kw)
+
+
 def panel_b(ax, data, years, cp, nz):
     base(ax, "b", f"Phase-out from {START}")
     avoided(ax, years, nz, cp, START)
@@ -134,13 +140,11 @@ def panel_b(ax, data, years, cp, nz):
     i = int(np.where(years == 2050)[0][0])
     gap_arrow(ax, 2050, cp[i], nz[i], C_CP, C_NZ,
               r"$E^{S_1}_{\tau}$", r"$E^{S_2}_{\tau}$")
-    ax.text(2052, 12.2,
-            r"$\Delta E^{S_1,S_2}_{\tau} = E^{S_1}_{\tau} - E^{S_2}_{\tau}$",
-            bbox=BACKING, va="center", **FORMULA)
     total = (cp - nz)[years >= START].sum()
-    sum_formula(ax, 2052, 8.2,
-                r"$\Delta E = \sum_{\tau=t_{2024}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
-                f"$\\approx$ {total:,.0f} GtCO$_2$")
+    ae_block(ax, 2050, (cp[i] + nz[i]) / 2,
+             r"$\Delta E^{S_1,S_2}_{\tau} = E^{S_1}_{\tau} - E^{S_2}_{\tau}$",
+             r"AE: $\Delta E = \sum_{\tau=t_{2024}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
+             f"$\\approx$ {total:,.0f} GtCO$_2$", side=1)
     year_mark(ax, START - 1.5, cp[years == START][0], r"$t_{2024}$")
     return total
 
@@ -152,17 +156,15 @@ def panel_c(ax, data, years, cp, nz):
     lines(ax, years, cp, nz, data)
     gap_arrow(ax, END, cp[-1], nz[-1], C_CP, C_NZ,
               r"$E^{S_1}_{T}$", r"$E^{S_2}_{T}$")
-    ax.text(2052, 13.0,
-            r"$\Delta E^{S_1,S_2}_{\tau} = E^{S_1}_{\tau} - E^{S_2}_{\tau}$",
-            bbox=BACKING, va="center", **FORMULA)
     gap = cp - nz
     total = gap[years >= DELAY].sum()
     lost = gap[(years >= START) & (years < DELAY)].sum()
-    sum_formula(ax, 2052, 9.0,
-                r"$\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
-                f"$\\approx$ {total:,.0f} GtCO$_2$")
+    ae_block(ax, END, (cp[-1] + nz[-1]) / 2,
+             r"$\Delta E^{S_1,S_2}_{\tau} = E^{S_1}_{\tau} - E^{S_2}_{\tau}$",
+             r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
+             f"$\\approx$ {total:,.0f} GtCO$_2$", side=-1)
     ax.annotate(
-        r"missed: $\sum_{\tau=t_{2024}}^{t_{2027}} \Delta E^{S_1,S_2}_{\tau}$"
+        r"MAE: $\sum_{\tau=t_{2024}}^{t_{2027}} \Delta E^{S_1,S_2}_{\tau}$"
         + f" $\\approx$ {lost:,.0f} GtCO$_2$",
         xy=(2026.5, 14.6), xytext=(2014.5, 2.2), color=C_MISSED, fontsize=11,
         va="center", zorder=8,
@@ -177,25 +179,22 @@ def panel_c(ax, data, years, cp, nz):
 def panel_d(ax, data, years, cp, nz, mod):
     base(ax, "d", f"Delayed to {DELAY}, modified Net Zero path")
     missed(ax, years, nz, cp, START, DELAY)
-    missed(ax, years, nz, mod, DELAY, END)
+    missed(ax, years, nz, mod, DELAY, END, hatch="o")
     avoided(ax, years, mod, cp, DELAY)
     lines(ax, years, cp, nz, data, mod)
     gap_arrow(ax, END, cp[-1], mod[-1], C_CP, C_MOD,
               r"$E^{S_1}_{T}$", r"$E^{S_2^*}_{T}$")
-    ax.text(2047, 15.2,
-            r"$\Delta E^{S_1,S_2^*}_{\tau} = E^{S_1}_{\tau} - E^{S_2^*}_{\tau}$",
-            bbox=BACKING, va="center", **FORMULA)
     total = (cp - mod)[years >= DELAY].sum()
     lost_early = (cp - nz)[(years >= START) & (years < DELAY)].sum()
     lost_late = (mod - nz)[years >= DELAY].sum()
-    ax.text(2047, 11.1,
-            r"$\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2^*}_{\tau}$"
-            + f" $\\approx$ {total:,.0f} GtCO$_2$",
-            bbox=BACKING, va="center", **FORMULA)
+    ae_block(ax, END, (cp[-1] + mod[-1]) / 2,
+             r"$\Delta E^{S_1,S_2^*}_{\tau} = E^{S_1}_{\tau} - E^{S_2^*}_{\tau}$",
+             r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2^*}_{\tau}$",
+             f"$\\approx$ {total:,.0f} GtCO$_2$", side=-1)
     # Two short lines, to fit under S2 in the lower left corner.
     kw = dict(color=C_MISSED, fontsize=10.5, va="center", bbox=BACKING,
               zorder=8)
-    ax.text(2014.5, 5.9, "missed: "
+    ax.text(2014.5, 5.9, "MAE: "
             r"$\sum_{\tau=t_{2024}}^{t_{2027}} \Delta E^{S_1,S_2}_{\tau}$", **kw)
     ax.text(2014.5, 2.0,
             r"$+ \sum_{\tau=t_{2028}}^{T} \Delta E^{S_2^*,S_2}_{\tau}$"
@@ -227,10 +226,12 @@ def main():
         r"$S_2$ = Net Zero 2050": line(C_NZ),
         r"$S_2^*$ = Net Zero 2050 shifted to start from $S_1$ in 2028": line(C_MOD),
         "Nationally Determined Contributions (NDCs)": line(C_NDC),
-        r"Avoided emissions, one line per year $\tau$": Patch(
+        r"Avoided emissions (AE), one line per year $\tau$": Patch(
             facecolor="none", edgecolor=C_AVOIDED, hatch="|||", linewidth=0),
-        "Missed avoided emissions": Patch(
+        f"Missed avoided emissions (MAE), delay to {DELAY}": Patch(
             facecolor="none", edgecolor=C_MISSED, hatch="////", linewidth=0),
+        r"Missed avoided emissions (MAE), $S_2^*$ above $S_2$": Patch(
+            facecolor="none", edgecolor=C_MISSED, hatch="oo", linewidth=0),
     }
     fig.legend(by_label.values(), by_label.keys(), loc="outside lower center",
                ncol=2, handlelength=1.6)
