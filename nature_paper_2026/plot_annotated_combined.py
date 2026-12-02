@@ -22,6 +22,7 @@ import sys
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
+from matplotlib.offsetbox import AnnotationBbox, HPacker, TextArea
 from matplotlib.patches import Patch
 
 sys.path.append(str(pathlib.Path(__file__).parent.parent.resolve()))
@@ -41,7 +42,7 @@ C_MISSED = "#B5495B"
 START = 2024  # t_2024: first year the scenarios differ
 DELAY = 2028  # delayed start of the phase-out
 END = 2100  # T
-YMAX = 24
+YMAX = 25.5  # headroom above S1 for the Delta E_tau definition
 # White backing so a formula stays legible over the hatching.
 BACKING = dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=0.85)
 
@@ -118,18 +119,47 @@ def panel_a(ax, data):
                 linewidth=anp.LINEWIDTH, zorder=3)
 
 
-# Half the width of the widest line of ae_block (the AE sum), in years.
-AE_HALF_WIDTH = 15.5
+def tau_formula(ax, x_arrow, y_hi, s2, x_text):
+    """The Delta E_tau definition, above S1 rather than inside the AE area (it
+    is one year's gap, not avoided emissions), linked by a line to the arrow
+    that draws that gap, as the MAE formulas are linked to their area.
+
+    E^{S_1} in red and E^{S_2} in green. Mathtext cannot colour part of a
+    string, so the formula is a row of pieces, aligned on their baselines.
+    """
+    pieces = [
+        (rf"$\Delta E^{{S_1,{s2}}}_{{\tau}}$", anp.TEXT),
+        (r"$=$", anp.TEXT),
+        (r"$E^{S_1}_{\tau}$", C_CP),
+        (r"$-$", anp.TEXT),
+        (rf"$E^{{{s2}}}_{{\tau}}$", C_AVOIDED),
+    ]
+    row = HPacker(
+        children=[TextArea(t, textprops=dict(color=c, fontsize=11))
+                  for t, c in pieces],
+        align="baseline", pad=0, sep=2,
+    )
+    # Meets the arrow at its top, so the line passes above the E^{S_1} label
+    # that sits just left of and below that point.
+    ax.add_artist(AnnotationBbox(
+        row, xy=(x_arrow, y_hi), xybox=(x_text, 23.6), boxcoords="data",
+        frameon=True, pad=0.25,
+        bboxprops=dict(boxstyle="round", fc="white", ec="none", alpha=0.85),
+        arrowprops=dict(arrowstyle="-", color=anp.TEXT, lw=0.7, shrinkA=0,
+                        shrinkB=4),
+        zorder=8,
+    ))
 
 
-def ae_block(ax, x_arrow, y_mid, eq_tau, eq_sum, value, side):
-    """The Delta E_tau definition, the AE sum and its value, each line centred,
-    the block beside the arrow at x_arrow (side = +1 right of it, -1 left of
-    it) and centred on y_mid, the arrow's midpoint."""
-    x = x_arrow + side * (AE_HALF_WIDTH + 1.5)
+def ae_block(ax, years, lo, hi, x_from, x_to, eq_sum, value):
+    """The AE sum and its value, each line centred, the block centred in the
+    AE area between x_from and x_to (the part of it the arrow leaves free):
+    halfway along, and halfway between its two bounding curves there."""
+    x = (x_from + x_to) / 2
+    y_mid = (np.interp(x, years, lo) + np.interp(x, years, hi)) / 2
     kw = dict(color=anp.TEXT, fontsize=11, ha="center", va="center",
               bbox=BACKING, zorder=8)
-    for dy, text in [(3.5, eq_tau), (0, eq_sum), (-2.9, value)]:
+    for dy, text in [(1.45, eq_sum), (-1.45, value)]:
         ax.text(x, y_mid + dy, text, **kw)
 
 
@@ -141,10 +171,10 @@ def panel_b(ax, data, years, cp, nz):
     gap_arrow(ax, 2050, cp[i], nz[i], C_CP, C_NZ,
               r"$E^{S_1}_{\tau}$", r"$E^{S_2}_{\tau}$")
     total = (cp - nz)[years >= START].sum()
-    ae_block(ax, 2050, (cp[i] + nz[i]) / 2,
-             r"$\Delta E^{S_1,S_2}_{\tau} = E^{S_1}_{\tau} - E^{S_2}_{\tau}$",
+    tau_formula(ax, 2050, cp[i], "S_2", 2036)
+    ae_block(ax, years, nz, cp, 2050, END,
              r"AE: $\Delta E = \sum_{\tau=t_{2024}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
-             f"$\\approx$ {total:,.0f} GtCO$_2$", side=1)
+             f"$\\approx$ {total:,.0f} GtCO$_2$")
     year_mark(ax, START - 1.5, cp[years == START][0], r"$t_{2024}$")
     return total
 
@@ -159,10 +189,10 @@ def panel_c(ax, data, years, cp, nz):
     gap = cp - nz
     total = gap[years >= DELAY].sum()
     lost = gap[(years >= START) & (years < DELAY)].sum()
-    ae_block(ax, END, (cp[-1] + nz[-1]) / 2,
-             r"$\Delta E^{S_1,S_2}_{\tau} = E^{S_1}_{\tau} - E^{S_2}_{\tau}$",
+    tau_formula(ax, END, cp[-1], "S_2", 2087)
+    ae_block(ax, years, nz, cp, DELAY, END,
              r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
-             f"$\\approx$ {total:,.0f} GtCO$_2$", side=-1)
+             f"$\\approx$ {total:,.0f} GtCO$_2$")
     ax.annotate(
         r"MAE: $\sum_{\tau=t_{2024}}^{t_{2027}} \Delta E^{S_1,S_2}_{\tau}$"
         + f" $\\approx$ {lost:,.0f} GtCO$_2$",
@@ -187,10 +217,10 @@ def panel_d(ax, data, years, cp, nz, mod):
     total = (cp - mod)[years >= DELAY].sum()
     lost_early = (cp - nz)[(years >= START) & (years < DELAY)].sum()
     lost_late = (mod - nz)[years >= DELAY].sum()
-    ae_block(ax, END, (cp[-1] + mod[-1]) / 2,
-             r"$\Delta E^{S_1,S_2^*}_{\tau} = E^{S_1}_{\tau} - E^{S_2^*}_{\tau}$",
+    tau_formula(ax, END, cp[-1], "S_2^*", 2087)
+    ae_block(ax, years, mod, cp, DELAY, END,
              r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2^*}_{\tau}$",
-             f"$\\approx$ {total:,.0f} GtCO$_2$", side=-1)
+             f"$\\approx$ {total:,.0f} GtCO$_2$")
     # Two short lines, to fit under S2 in the lower left corner.
     kw = dict(color=C_MISSED, fontsize=10.5, va="center", bbox=BACKING,
               zorder=8)
