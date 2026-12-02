@@ -207,7 +207,7 @@ def plot(df):
     if not NET:
         for ax in first_axes:
             stacked_ylabel(ax, *YLABEL)
-    util.savefig(fname, tight=True)
+    util.savefig(fname, tight=True, dpi=300)
     plt.close()
 
 

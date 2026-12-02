@@ -120,15 +120,16 @@ def run_parallel_ncpus(numcpu, _func, arr, args):
         run_parallel(_func, cluster, args)
 
 
-def savefig(sname, tight=False, svg=False):
+def savefig(sname, tight=False, svg=False, dpi=None):
     ext = "svg" if svg else "png"
     plotname = f"{sname}_{get_unique_id()}.{ext}"
     print(plotname)
     fpath = "plots/" + plotname
+    # dpi=None: matplotlib's default (rcParams["savefig.dpi"]).
     if tight:
-        plt.savefig(fpath, bbox_inches="tight")
+        plt.savefig(fpath, bbox_inches="tight", dpi=dpi)
     else:
-        plt.savefig(fpath)
+        plt.savefig(fpath, dpi=dpi)
 
 
 def fill_nan_with_mean(_df, _col):

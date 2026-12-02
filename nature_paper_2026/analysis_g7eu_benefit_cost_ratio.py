@@ -269,7 +269,7 @@ def plot(df, fname):
                 "%",
                 fontsize=14,
             )
-    util.savefig(fname, tight=True)
+    util.savefig(fname, tight=True, dpi=300)
     plt.close()
 
 
