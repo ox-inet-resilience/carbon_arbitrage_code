@@ -11,7 +11,9 @@ plot_missed_avoided_emissions_annotated.py and plot_modified_net_zero_annotated.
 every annotation stays inside its panel, with one legend shared by the figure.
 
 Reads plots/for_comparison_yearly_exp16_34.json (written by
-analysis_nature_paper_2026.py). Run from the repo root:
+analysis_nature_paper_2026.py) and plots/residual_emissions_start_year_shift.json
+(written by residual_emissions_start_year_shift.py): every AE includes the
+residual R, the coal displaced after T by the renewables standing at T. Run from the repo root:
 MPLBACKEND=Agg python nature_paper_2026/plot_annotated_combined.py
 """
 
@@ -60,6 +62,12 @@ def load():
     i = int(np.where(years == DELAY)[0][0])
     mod = np.where(years < DELAY, cp, nz + cp[i] - nz[i])
     return data, years, cp, nz, mod
+
+
+def load_residual():
+    with open("plots/residual_emissions_start_year_shift.json") as f:
+        r = json.load(f)
+    return {k: v["residual"] for k, v in r.items()}
 
 
 def base(ax, letter, title):
@@ -163,23 +171,23 @@ def ae_block(ax, years, lo, hi, x_from, x_to, eq_sum, value):
         ax.text(x, y_mid + dy, text, **kw)
 
 
-def panel_b(ax, data, years, cp, nz):
+def panel_b(ax, data, years, cp, nz, res):
     base(ax, "b", f"Phase-out from {START}")
     avoided(ax, years, nz, cp, START)
     lines(ax, years, cp, nz, data)
     i = int(np.where(years == 2050)[0][0])
     gap_arrow(ax, 2050, cp[i], nz[i], C_CP, C_NZ,
               r"$E^{S_1}_{\tau}$", r"$E^{S_2}_{\tau}$")
-    total = (cp - nz)[years >= START].sum()
+    total = (cp - nz)[years >= START].sum() + res
     tau_formula(ax, 2050, cp[i], "S_2", 2036, C_NZ)
     ae_block(ax, years, nz, cp, 2050, END,
-             r"AE: $\Delta E = \sum_{\tau=t_{2024}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
+             r"AE: $\Delta E = \sum_{\tau=t_{2024}}^{T} \Delta E^{S_1,S_2}_{\tau} + R$",
              f"$\\approx$ {total:,.0f} GtCO$_2$")
     year_mark(ax, START - 1.5, cp[years == START][0], r"$t_{2024}$")
     return total
 
 
-def panel_c(ax, data, years, cp, nz):
+def panel_c(ax, data, years, cp, nz, res):
     base(ax, "c", f"Phase-out delayed to {DELAY}")
     missed(ax, years, nz, cp, START, DELAY)
     avoided(ax, years, nz, cp, DELAY)
@@ -187,11 +195,11 @@ def panel_c(ax, data, years, cp, nz):
     gap_arrow(ax, END, cp[-1], nz[-1], C_CP, C_NZ,
               r"$E^{S_1}_{T}$", r"$E^{S_2}_{T}$")
     gap = cp - nz
-    total = gap[years >= DELAY].sum()
+    total = gap[years >= DELAY].sum() + res
     lost = gap[(years >= START) & (years < DELAY)].sum()
     tau_formula(ax, END, cp[-1], "S_2", 2087, C_NZ)
     ae_block(ax, years, nz, cp, DELAY, END,
-             r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2}_{\tau}$",
+             r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2}_{\tau} + R$",
              f"$\\approx$ {total:,.0f} GtCO$_2$")
     ax.annotate(
         r"MAE: $\sum_{\tau=t_{2024}}^{t_{2027}} \Delta E^{S_1,S_2}_{\tau}$"
@@ -206,7 +214,7 @@ def panel_c(ax, data, years, cp, nz):
     return total, lost
 
 
-def panel_d(ax, data, years, cp, nz, mod):
+def panel_d(ax, data, years, cp, nz, mod, res):
     base(ax, "d", f"Delayed to {DELAY}, modified Net Zero path")
     missed(ax, years, nz, cp, START, DELAY)
     missed(ax, years, nz, mod, DELAY, END, hatch="o")
@@ -214,12 +222,12 @@ def panel_d(ax, data, years, cp, nz, mod):
     lines(ax, years, cp, nz, data, mod)
     gap_arrow(ax, END, cp[-1], mod[-1], C_CP, C_MOD,
               r"$E^{S_1}_{T}$", r"$E^{S_2^*}_{T}$")
-    total = (cp - mod)[years >= DELAY].sum()
+    total = (cp - mod)[years >= DELAY].sum() + res
     lost_early = (cp - nz)[(years >= START) & (years < DELAY)].sum()
     lost_late = (mod - nz)[years >= DELAY].sum()
     tau_formula(ax, END, cp[-1], "S_2^*", 2087, C_MOD)
     ae_block(ax, years, mod, cp, DELAY, END,
-             r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2^*}_{\tau}$",
+             r"AE: $\Delta E = \sum_{\tau=t_{2028}}^{T} \Delta E^{S_1,S_2^*}_{\tau} + R$",
              f"$\\approx$ {total:,.0f} GtCO$_2$")
     # Two short lines, to fit under S2 in the lower left corner.
     kw = dict(color=C_MISSED, fontsize=10.5, va="center", bbox=BACKING,
@@ -237,13 +245,16 @@ def panel_d(ax, data, years, cp, nz, mod):
 
 def main():
     data, years, cp, nz, mod = load()
+    res = load_residual()
     fig = plt.figure(figsize=(12, 9.6), constrained_layout=True)
     gs = fig.add_gridspec(2, 2)
     axes = [fig.add_subplot(gs[r, c]) for r in range(2) for c in range(2)]
     panel_a(axes[0], data)
-    tb = panel_b(axes[1], data, years, cp, nz)
-    tc, lc = panel_c(axes[2], data, years, cp, nz)
-    td, le, ll = panel_d(axes[3], data, years, cp, nz, mod)
+    tb = panel_b(axes[1], data, years, cp, nz, res["2024_delayed"])
+    tc, lc = panel_c(axes[2], data, years, cp, nz, res["2028_delayed"])
+    td, le, ll = panel_d(axes[3], data, years, cp, nz, mod,
+                         res["2028_grafted"])
+    print("residual", res)
     print(f"b: avoided {tb:.1f}")
     print(f"c: avoided {tc:.1f} + missed {lc:.1f} = {tc + lc:.1f}")
     print(f"d: avoided {td:.1f} + missed {le:.1f} + {ll:.1f} = {td + le + ll:.1f}")
@@ -262,6 +273,8 @@ def main():
             facecolor="none", edgecolor=C_MISSED, hatch="////", linewidth=0),
         r"Missed avoided emissions (MAE), $S_2^*$ above $S_2$": Patch(
             facecolor="none", edgecolor=C_MISSED, hatch="oo", linewidth=0),
+        r"$R$ = residual AE in $T$+1 to $T$+30 from renewables built by $T$ = 2100":
+            Line2D([], [], linestyle="none"),
     }
     fig.legend(by_label.values(), by_label.keys(), loc="outside lower center",
                ncol=2, handlelength=1.6)
