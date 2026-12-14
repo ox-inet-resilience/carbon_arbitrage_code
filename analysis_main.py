@@ -122,6 +122,12 @@ NONRENEWABLE_LCOE = {"gas": 69.8, "nuclear": 70}
 # In all cases the renewable residual benefit is kept unscaled, as in the
 # original implementation.
 WEIGHT_GAS_RENEWABLE_COST = "lcoe_no_learning"
+# The opportunity cost has 3 components: (1) the missed free cash flows of the
+# coal companies, (2) the compensation of coal workers for lost wages (5 years
+# of wage), and (3) the retraining of coal workers. If disabled, only (1) is
+# included. (2) and (3) are for the nonpower coal (mining) workers, see
+# coal_worker.py.
+ENABLE_WORKER_OPPORTUNITY_COST = 1
 
 print("Renewable degradation:", ENABLE_RENEWABLE_GRADUAL_DEGRADATION)
 print("30 year lifespan:", ENABLE_RENEWABLE_30Y_LIFESPAN)
@@ -134,6 +140,7 @@ print("BATTERY_SHORT", ENABLE_BATTERY_SHORT)
 print("BATTERY_LONG", ENABLE_BATTERY_LONG)
 print("LCOE proxy", ENABLE_LCOE_PROXY)
 print("WEIGHT_GAS", WEIGHT_GAS, NONRENEWABLE_TECH)
+print("Worker opportunity cost", ENABLE_WORKER_OPPORTUNITY_COST)
 
 
 assert ENABLE_RENEWABLE_GRADUAL_DEGRADATION or ENABLE_RENEWABLE_30Y_LIFESPAN
@@ -499,6 +506,9 @@ def calculate_cost1_info(
         "Costs of avoiding coal emissions (in trillion dollars)": maybe_round2(
             do_round, cost_discounted
         ),
+        # Despite its name (kept because it is used elsewhere), this also
+        # includes the coal workers' compensation and retraining costs if
+        # ENABLE_WORKER_OPPORTUNITY_COST.
         "Opportunity costs represented by missed coal revenues (in trillion dollars)": maybe_round2(
             do_round, cost_discounted_revenue
         ),
@@ -1161,6 +1171,46 @@ def get_cost_including_ngfs_revenue(
     )
 
 
+def get_worker_opportunity_cost(
+    _df_nonpower, peg_year, fraction_increase_after_peg_year
+):
+    """Non-discounted compensation + retraining costs of the coal workers who
+    lose their job because of the phase-out, in dollars: a list with one entry
+    per year in 2022-2100, 0.0 up to peg_year and a per-country Series after.
+
+    fraction_increase_after_peg_year is the nonpower coal production of the
+    phase-out scenario relative to peg_year."""
+    import coal_worker
+
+    grouped = _df_nonpower.groupby("asset_country")
+    # In giga tonnes
+    production_path = [
+        grouped[f"_{y}"].sum() / 1e9 for y in range(2022, peg_year + 1)
+    ]
+    production_peg_year = production_path[-1]
+    production_path += [
+        production_peg_year * v for v in fraction_increase_after_peg_year.values()
+    ]
+    compensation, retraining = coal_worker.calculate_yearly_costs(
+        production_path, first_loss_year=peg_year + 1
+    )
+    return [
+        0.0 if 2022 + i <= peg_year else c + r
+        for i, (c, r) in enumerate(zip(compensation, retraining))
+    ]
+
+
+def add_worker_opportunity_cost(cost_revenue, worker_cost, rho=0.0):
+    # This returns a new list. zip truncates worker_cost at the last year of
+    # cost_revenue.
+    out = []
+    for i, (c, w) in enumerate(zip(cost_revenue, worker_cost)):
+        if not isinstance(w, float):
+            c = c.add(w * util.calculate_discount(rho, i), fill_value=0.0)
+        out.append(c)
+    return out
+
+
 def get_cost_including_ngfs_renewable(
     _df_nonpower,
     _df_power,
@@ -1457,6 +1507,18 @@ def generate_cost1_output(
                 for sector in ["Coal", "Power"]
             }
 
+        if ENABLE_WORKER_OPPORTUNITY_COST:
+            production_phase_out = fraction_increase_after_peg_year["Coal"]
+            if scenario == "Current Policies ":
+                # The costs of this scenario represent s2 = halt to coal
+                # production, and so all the jobs are lost in the first year.
+                production_phase_out = dict.fromkeys(
+                    fraction_increase_after_peg_year_CPS["Coal"], 0.0
+                )
+            worker_cost = get_worker_opportunity_cost(
+                _df_nonpower, original_ngfs_peg_year, production_phase_out
+            )
+
         # Remove weird character
         scenario = scenario.replace("Â", "")
         scenario_formatted = f"2DII + {scenario} Scenario"
@@ -1513,6 +1575,13 @@ def generate_cost1_output(
                 cost_2022_to_pegyear_non_discounted_revenue,
                 cost_2022_to_pegyear_discounted_revenue,
             )
+            if ENABLE_WORKER_OPPORTUNITY_COST:
+                cost_non_discounted_revenue = add_worker_opportunity_cost(
+                    cost_non_discounted_revenue, worker_cost
+                )
+                cost_discounted_revenue = add_worker_opportunity_cost(
+                    cost_discounted_revenue, worker_cost, rho
+                )
             (
                 cost_non_discounted_investment,
                 cost_discounted_investment,
@@ -1874,7 +1943,15 @@ def prepare_per_company_emissions_and_profit(
     return per_company_emissions, per_company_profit
 
 
-def make_carbon_arbitrage_opportunity_plot(relative_to_world_gdp=False):
+def make_carbon_arbitrage_opportunity_plot(
+    relative_to_world_gdp=False, include_battery=True
+):
+    """Plot the carbon arbitrage as a function of the social cost of carbon.
+
+    include_battery is whether the costs include short and long storage, as in
+    the baseline of the paper. If disabled, the file name gets a "_no_battery"
+    suffix. Grid extension is never included.
+    """
     from collections import defaultdict
 
     global \
@@ -1886,17 +1963,16 @@ def make_carbon_arbitrage_opportunity_plot(relative_to_world_gdp=False):
     social_costs = np.linspace(0, 200, 3)
     ydict = defaultdict(list)
     chosen_scenario = "2022-2100 2DII + Net Zero 2050 Scenario"
-    # This plot is made without battery costs and without coal export. Restore
-    # the module-level settings afterwards so that later analyses are
-    # unaffected.
+    # This plot is made without coal export. Restore the module-level settings
+    # afterwards so that later analyses are unaffected.
     saved_flags = (
         ENABLE_BATTERY_SHORT,
         ENABLE_BATTERY_LONG,
         ENABLE_BATTERY_GRID,
         ENABLE_COAL_EXPORT,
     )
-    ENABLE_BATTERY_SHORT = False
-    ENABLE_BATTERY_LONG = False
+    ENABLE_BATTERY_SHORT = include_battery
+    ENABLE_BATTERY_LONG = include_battery
     ENABLE_BATTERY_GRID = False
     ENABLE_COAL_EXPORT = 0
     try:
@@ -1983,13 +2059,14 @@ def make_carbon_arbitrage_opportunity_plot(relative_to_world_gdp=False):
         ax.axhline(0, color=TEXT, linewidth=0.8, zorder=2)
         ax.set_xlim(social_costs[0], social_costs[-1])
 
+        # In $/tCO2, as the x axis.
         vertical_lines = {
-            51: "Biden administration (first), 51 $/tCO2",
-            61.4: "Rennert et al. (2021) lower, 61.4 $/tCO2",
-            80: "Pindyck (2019), 80 $/tCO2",
-            114.9: "Rennert et al. (2021) mid, 114.9 $/tCO2",
-            168.4: "Rennert et al. (2021) upper, 168.4 $/tCO2",
-            190: "Biden administration (updated), 190 $/tCO2",
+            51: "Biden administration (first), 51",
+            61.4: "Rennert et al. (2021) lower, 61.4",
+            80: "Pindyck (2019), 80",
+            114.9: "Rennert et al. (2021) mid, 114.9",
+            168.4: "Rennert et al. (2021) upper, 168.4",
+            190: "Biden administration (updated), 190",
         }
         y_min, y_max = ax.get_ylim()
         y_pad = 0.02 * (y_max - y_min)
@@ -2044,6 +2121,8 @@ def make_carbon_arbitrage_opportunity_plot(relative_to_world_gdp=False):
         else:
             ax.set_ylabel("Carbon arbitrage (trillion dollars)")
         suffix = "_relative" if relative_to_world_gdp else ""
+        if not include_battery:
+            suffix += "_no_battery"
         fig.savefig(
             f"plots/carbon_arbitrage_opportunity{suffix}.png",
             dpi=300,
@@ -2916,19 +2995,6 @@ def do_cf_battery_yearly():
         "30Y, D, E, S+L+O",
         "30Y, D, no E, S+L+O",
     ]
-    import coal_worker
-
-    cw_out = coal_worker.calculate("default", full_version=True)
-    retraining_series = (
-        cw_out["wage_lost_series"]
-        * coal_worker.ic_usa
-        / coal_worker.wage_usd_dict["US"]
-    )
-    # Set 2022 value to 0
-    retraining_series = np.insert(retraining_series, 0, 0)
-    opportunity_cost_series = cw_out["opportunity_cost_series"]
-    opportunity_cost_series = np.insert(opportunity_cost_series, 0, 0)
-
     # Just for bar chart and original
     data_for_barchart = {
         (NGFS_PEG_YEAR + 1, 2050): {},
@@ -2950,13 +3016,17 @@ def do_cf_battery_yearly():
             RENEWABLE_LIFESPAN, \
             ENABLE_BATTERY_SHORT, \
             ENABLE_BATTERY_LONG, \
-            ENABLE_BATTERY_GRID
+            ENABLE_BATTERY_GRID, \
+            ENABLE_WORKER_OPPORTUNITY_COST
         ENABLE_NEW_METHOD = 1
         ENABLE_WRIGHTS_LAW = 1
         RENEWABLE_LIFESPAN = 30
         ENABLE_BATTERY_SHORT = False
         ENABLE_BATTERY_LONG = False
         ENABLE_BATTERY_GRID = False
+        # Only the labels with "O" include the coal workers' compensation and
+        # retraining costs.
+        ENABLE_WORKER_OPPORTUNITY_COST = 0
 
     fig, axs = plt.subplots(1, 2, figsize=(8, 4))
     plt.sca(axs[0])
@@ -2965,7 +3035,9 @@ def do_cf_battery_yearly():
         ENABLE_WRIGHTS_LAW, \
         RENEWABLE_LIFESPAN, \
         ENABLE_BATTERY_SHORT, \
-        ENABLE_BATTERY_LONG
+        ENABLE_BATTERY_LONG, \
+        ENABLE_WORKER_OPPORTUNITY_COST
+    saved_worker_flag = ENABLE_WORKER_OPPORTUNITY_COST
     for key, label in label_map_original.items():
         reset()
         if key == "LCOE":
@@ -3020,12 +3092,9 @@ def do_cf_battery_yearly():
             ENABLE_WRIGHTS_LAW = "no E" not in label
             ENABLE_BATTERY_SHORT = "S" in label
             ENABLE_BATTERY_LONG = "L" in label
+            ENABLE_WORKER_OPPORTUNITY_COST = "O" in label
 
             yearly = calculate_yearly_world_cost(chosen_s2_scenario_non_discounted)
-            if "O" in label:
-                # Division by 1e3 converts to trillion dollars
-                yearly += opportunity_cost_series / 1e3
-                yearly += retraining_series / 1e3
             yearly_all[label] = list(yearly)
 
             yearly_discounted = calculate_yearly_world_cost(
@@ -3042,6 +3111,7 @@ def do_cf_battery_yearly():
                 extra_data_for_barchart[f"{year_start}-{year_end}"][label] = aggregate
         with open(fname, "w") as f:
             json.dump([yearly_all, extra_data_for_barchart], f)
+    ENABLE_WORKER_OPPORTUNITY_COST = saved_worker_flag
     for label in labels:
         linestyle = "-" if label == "30Y, D, E" else "dotted"
         if label != "30Y, D, no E, S+L+O":

@@ -148,12 +148,15 @@ for year in years_masterdata:
     total_production_by_year_masterdata.append(production)
 
 ic_usa = 7231
+# The compensation for lost wages is 5 years of wage.
+NUM_YEARS_COMPENSATION = 5
 
-def calculate(rho_mode, do_plot=False, full_version=False):
-    scenario = "Net Zero 2050"
+
+def get_production_path(scenario="Net Zero 2050"):
+    """Coal production per country for each year in 2022-2100, in giga tonnes
+    (list of pandas Series)."""
     NGFS_PEG_YEAR = 2023
 
-    rho = util.calculate_rho(processed_revenue.beta, rho_mode=rho_mode)
     total_production_peg_year = total_production_by_year_masterdata[
         NGFS_PEG_YEAR - 2022
     ]
@@ -161,38 +164,65 @@ def calculate(rho_mode, do_plot=False, full_version=False):
     fraction_increase_after_peg_year = util.calculate_ngfs_fractional_increase(
         ngfss, "Coal", scenario, start_year=NGFS_PEG_YEAR
     )
-    array_of_coal_production = total_production_by_year_masterdata[
+    return total_production_by_year_masterdata[
         : len(years_masterdata_up_to_peg)
     ] + [
         total_production_peg_year * v_np
         for v_np in fraction_increase_after_peg_year.values()
     ]
 
-    def get_j_num_workers_lost_job(country, t):
-        num_workers_2022 = num_coal_workers_dict[country]
-        production_2022 = array_of_coal_production[0][country]
-        production_t = array_of_coal_production[t - 2022][country]
-        production_t_minus_1 = array_of_coal_production[t - 1 - 2022][country]
-        if math.isclose(production_2022, 0):
-            return 0
-        return (
-            num_workers_2022 * (production_t_minus_1 - production_t) / production_2022
-        )
 
-    wage_lost_series = []
-    wage_lost_series_by_country = []
-    for t in years:
-        wl = 0.0
-        wl_dict = {}
-        for country in countries:
-            j_lost_job = get_j_num_workers_lost_job(country, t)
-            wage = wage_usd_dict[country]
-            val = j_lost_job * wage
-            wl += val
-            wl_dict[country] = val
-        # Division by 1e9 converts dollars to billion dollars
-        wage_lost_series.append(wl / 1e9)
-        wage_lost_series_by_country.append({k: v / 1e9 for k, v in wl_dict.items()})
+def calculate_wage_lost_by_year(production_path, first_loss_year):
+    """One year of wage of the workers who lose their job in each year, per
+    country, in dollars (list of pandas Series, one per year from 2022).
+
+    The number of jobs lost in year t is
+    workers_2022 * (P(t-1) - P(t)) / P_2022, where P is production_path, the
+    per-country production from 2022 in giga tonnes. It is set to 0 before
+    first_loss_year."""
+    production_2022 = total_production_by_year_masterdata[0]
+    wage_bill_2022 = pd.Series(
+        {c: num_coal_workers_dict[c] * wage_usd_dict[c] for c in production_2022.index}
+    )
+    # Countries without production in 2022 have no job to lose.
+    wage_bill_per_production = (wage_bill_2022 / production_2022).where(
+        production_2022 > 0, 0.0
+    )
+    out = []
+    for i, production in enumerate(production_path):
+        if 2022 + i < first_loss_year:
+            out.append(wage_bill_per_production * 0.0)
+            continue
+        out.append(
+            (production_path[i - 1] - production)
+            .mul(wage_bill_per_production)
+            .fillna(0.0)
+        )
+    return out
+
+
+def calculate_yearly_costs(production_path, first_loss_year=2024):
+    """Non-discounted yearly worker costs along a production path (see
+    calculate_wage_lost_by_year), in dollars.
+
+    Returns (compensation for lost wages, retraining costs), each a list of
+    per-country pandas Series, one per year from 2022."""
+    wage_lost = calculate_wage_lost_by_year(production_path, first_loss_year)
+    compensation = [w * NUM_YEARS_COMPENSATION for w in wage_lost]
+    retraining = [w * ic_usa / wage_usd_dict["US"] for w in wage_lost]
+    return compensation, retraining
+
+
+def calculate(rho_mode, do_plot=False, full_version=False):
+    rho = util.calculate_rho(processed_revenue.beta, rho_mode=rho_mode)
+    # NOTE: this starts in 2023, when production still grows (i.e. a negative
+    # cost), unlike analysis_main where the phase-out costs start in 2024.
+    # [1:] because `years` starts from 2023.
+    wage_lost_series_by_country = [
+        (w / 1e9).to_dict()  # billion dollars
+        for w in calculate_wage_lost_by_year(get_production_path(), years[0])[1:]
+    ]
+    wage_lost_series = [sum(w.values()) for w in wage_lost_series_by_country]
     wage_lost_series = np.array(wage_lost_series)
 
     # i + 1, because we start from 2023
@@ -206,7 +236,7 @@ def calculate(rho_mode, do_plot=False, full_version=False):
     rhos = [util.calculate_discount(rho, i + 1) for i in range(len(wage_lost_series))]
     for country in countries:
         opportunity_cost_by_country[country] = sum(
-            wage_lost_series_by_country[i][country] * 5 * _r
+            wage_lost_series_by_country[i][country] * NUM_YEARS_COMPENSATION * _r
             for i, _r in enumerate(rhos)
         )
         retraining_cost_by_country[country] = sum(
@@ -215,7 +245,7 @@ def calculate(rho_mode, do_plot=False, full_version=False):
         )
 
     retraining_cost = pv_wage_lost * ic_usa / wage_usd_dict["US"]
-    pv_opportunity_cost = pv_wage_lost * 5  # billion dollars
+    pv_opportunity_cost = pv_wage_lost * NUM_YEARS_COMPENSATION  # billion dollars
 
     # Sanity check
     assert math.isclose(
@@ -227,7 +257,7 @@ def calculate(rho_mode, do_plot=False, full_version=False):
         sum(opportunity_cost_by_country.values()),
     )
 
-    opportunity_cost_series = wage_lost_series * 5
+    opportunity_cost_series = wage_lost_series * NUM_YEARS_COMPENSATION
     if do_plot:
         print("PV opportunity cost", pv_opportunity_cost, "billion dollars")
         print(
