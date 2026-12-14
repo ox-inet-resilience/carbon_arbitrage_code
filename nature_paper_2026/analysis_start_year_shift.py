@@ -13,6 +13,10 @@ For a later start year:
 - The renewable investment cost model is rerun, so all capacity needed in the
   start year is built in that year, Wright's law learning starts later, and
   the residual benefit reflects the new build-out.
+- The opportunity costs include the coal workers' compensation for lost wages
+  and retraining (see ENABLE_WORKER_OPPORTUNITY_COST in analysis_main). The
+  jobs lost in the start year S are those of the jump from Current Policies in
+  S - 1 to NZ2050 in S; afterwards they follow the yearly decline of NZ2050.
 - Costs are discounted to `discount_base_year` instead of 2022. Benefits are
   not discounted in the model (emissions avoided times a constant social cost
   of carbon).
@@ -23,8 +27,9 @@ Policies at the start year: from the start year onward, the NGFS NZ2050
 fractional change (relative to the peg year, per sector) becomes
 NZ(y) + [CP(S) - NZ(S)]. So every BAU - NZ2050 gap (production, emissions,
 opportunity cost, renewable build-out) is gap(y) - gap(S), starting from 0 at
-the start year S. Everything before the start year is treated as in the
-delayed case.
+the start year S. No worker loses their job due to the phase-out in S itself;
+the job losses start in S + 1. Everything before the start year is treated as
+in the delayed case.
 
 Every case is run with battery storage costs off and on. For each, the
 paper's LaTeX table (tab:npv_scenarios) is printed and written to
@@ -51,7 +56,7 @@ import analysis_main as am  # noqa: E402
 import processed_revenue  # noqa: E402
 import util  # noqa: E402
 
-END_YEARS = [2030, 2040, 2050, 2070, 2100]
+END_YEARS = [2035, 2040, 2050, 2070, 2100]
 # (start year, discount base year, mode)
 CASES = [
     (2024, 2022, "delayed"),
@@ -94,6 +99,28 @@ def _calculate_ngfs_fractional_increase_grafted(ngfss, sector, scenario, start_y
 
 
 util.calculate_ngfs_fractional_increase = _calculate_ngfs_fractional_increase_grafted
+
+_original_get_worker_opportunity_cost = am.get_worker_opportunity_cost
+
+
+def _get_worker_opportunity_cost_shifted(_df_nonpower, peg_year, production_phase_out):
+    # The jobs lost are P(t-1) - P(t) along the production path: Current
+    # Policies up to the year before the start year, then the phase-out.
+    path = production_phase_out
+    if _START_YEAR > peg_year + 1:
+        cp = _original_calculate_ngfs_fractional_increase(
+            am.ngfss, "Coal", "Current Policies ", peg_year
+        )
+        path = {y: cp[y] if y < _START_YEAR else v for y, v in path.items()}
+        if _MODE == "grafted":
+            # The phase-out path equals Current Policies at the start year, so
+            # there is no phase-out job loss yet in that year.
+            path[_START_YEAR - 1] = path[_START_YEAR]
+    worker_cost = _original_get_worker_opportunity_cost(_df_nonpower, peg_year, path)
+    return [0.0 if 2022 + i < _START_YEAR else w for i, w in enumerate(worker_cost)]
+
+
+am.get_worker_opportunity_cost = _get_worker_opportunity_cost_shifted
 
 
 def run_yearly(start_year, mode="delayed"):
@@ -191,7 +218,7 @@ def print_difference_tables(output):
             )
 
 
-LATEX_END_YEARS = [2030, 2050, 2070, 2100]
+LATEX_END_YEARS = [2035, 2050, 2070, 2100]
 LATEX_ORIGINAL = "start 2024, discounted to 2022"
 LATEX_DELAYED = "start 2028, discounted to 2026"
 LATEX_GRAFTED = "start 2028, discounted to 2026, grafted"

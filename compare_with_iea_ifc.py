@@ -8,7 +8,10 @@ producers.
 
 "Our estimates" are the present value of the investment costs only (no
 opportunity costs) of replacing coal, summed over the IEA-IFC regions.
-A 2024-2030 is approximated by (PV 2024-2030) / 7.
+A 2024-2035 is approximated by (PV 2024-2035) / 12.
+
+IEA-IFC publishes annual averages (A) for 2024-2030 only; its A 2024-2035 is
+derived here from its published numbers, see derive_iea_annual_2024_2035.
 
 Inputs are the per-country caches written by
 analysis_country_specific.common_prepare_cost_benefit_by_country (as in
@@ -17,7 +20,7 @@ do_bruegel_2) on the battery branch, with cost_name="investment_cost":
         no E: countries in by_avoided_emissions (60 coal producers)
     cache/country_specific_data_bruegel_git_battery_{year}_investment_cost_all_modified_with_coal_export.json
         E: countries in countries_after_coal_export (ENABLE_COAL_EXPORT = 1)
-for year in 2030 and 2035.
+for year = 2035.
 """
 
 import json
@@ -26,12 +29,18 @@ import pandas as pd
 
 import util
 
-YEARS = [2030, 2035]
+LAST_YEAR = 2035
+N_YEARS = LAST_YEAR - 2024 + 1
+PERIODS = ["A 2024-2035", "PV 2024-2035"]
 CACHE = "cache/country_specific_data_bruegel_git_battery_{year}_investment_cost_all{suffix}.json"
 
 # IEA-IFC (2023), "Scaling up private finance for clean energy in emerging and
 # developing economies", billion USD. Columns: A 2024-2030, PV 2024-2030,
 # PV 2024-2035, each as (lower, upper). PV uses a WACC of 2.8%.
+# These are the source numbers as tabulated. PV 2024-2030 is kept for reference
+# only: Southeast Asia's lower value (1633) is a typo, equal to India's and
+# above its own upper value; 171 a year gives 1104.
+IEA_IFC_WACC = 0.028
 IEA_IFC = {
     "China": [(730, 853), (4711, 5505), (8028, 9200)],
     "India": [(253, 263), (1633, 1697), (2901, 3083)],
@@ -43,6 +52,29 @@ IEA_IFC = {
     "Middle East": [(122, 202), (787, 1304), (1474, 2545)],
     "Total": [(1784, 2222), (11513, 14339), (19956, 25287)],
 }
+
+
+def derive_iea_annual_2024_2035(annual_2030, pv_2035):
+    """Annual average 2024-2035. Derived, NOT published by IEA-IFC.
+
+    Invert the PV 2024-2035, with 2024 undiscounted, for the annual average of
+    2031-2035, then take the mean over the 12 years. The PV 2024-2030 is
+    recomputed from the annual average, which reproduces the tabulated values
+    except for the typo noted above.
+    """
+    discounts = [(1 + IEA_IFC_WACC) ** -k for k in range(N_YEARS)]
+    pv_2030 = annual_2030 * sum(discounts[:7])
+    annual_2031_2035 = (pv_2035 - pv_2030) / sum(discounts[7:])
+    return (7 * annual_2030 + 5 * annual_2031_2035) / N_YEARS
+
+
+def get_iea_ifc():
+    """{region: [A 2024-2035 L, U, PV 2024-2035 L, U]}, billion USD."""
+    return {
+        region: [derive_iea_annual_2024_2035(a, pv) for a, pv in zip(annual, pv_2035)]
+        + list(pv_2035)
+        for region, (annual, _, pv_2035) in IEA_IFC.items()
+    }
 
 
 def get_regions():
@@ -65,66 +97,58 @@ def get_regions():
     }
 
 
-def read_investment_cost(year, coal_export):
+def read_investment_cost(coal_export):
     suffix = "_modified_with_coal_export" if coal_export else ""
-    with open(CACHE.format(year=year, suffix=suffix)) as f:
+    with open(CACHE.format(year=LAST_YEAR, suffix=suffix)) as f:
         # Trillion USD, per country
         return json.load(f)["unilateral_cost"]
 
 
 def calculate_ours():
-    ic = {(y, e): read_investment_cost(y, e) for y in YEARS for e in [True, False]}
+    ic = {e: read_investment_cost(e) for e in [True, False]}
     ours = {}
     for region, countries in get_regions().items():
         # Billion USD
-        pv = {k: sum(v.get(c, 0.0) for c in countries) * 1e3 for k, v in ic.items()}
-        ours[region] = [
-            pv[(2030, True)] / 7,
-            pv[(2030, False)] / 7,
-            pv[(2030, True)],
-            pv[(2030, False)],
-            pv[(2035, True)],
-            pv[(2035, False)],
-        ]
-    ours["Total"] = [sum(row[i] for row in ours.values()) for i in range(6)]
+        pv = [sum(ic[e].get(c, 0.0) for c in countries) * 1e3 for e in [True, False]]
+        ours[region] = [v / N_YEARS for v in pv] + pv
+    ours["Total"] = [sum(row[i] for row in ours.values()) for i in range(4)]
     return ours
 
 
 def main():
     ours = calculate_ours()
-    periods = ["A 2024-2030", "PV 2024-2030", "PV 2024-2035"]
     columns = pd.MultiIndex.from_tuples(
-        [("IEA-IFC", p, b) for p in periods for b in ["L", "U"]]
-        + [("Ours", p, e) for p in periods for e in ["E", "No E"]]
-        + [("Ours as % of IEA-IFC U", p, e) for p in periods for e in ["E", "No E"]]
+        [("IEA-IFC", p, b) for p in PERIODS for b in ["L", "U"]]
+        + [("Ours", p, e) for p in PERIODS for e in ["E", "No E"]]
+        + [("Ours as % of IEA-IFC U", p, e) for p in PERIODS for e in ["E", "No E"]]
     )
     rows = {}
-    for region, iea in IEA_IFC.items():
+    for region, iea in get_iea_ifc().items():
         rows[region] = (
-            [v for lower_upper in iea for v in lower_upper]
+            [round(v) for v in iea]
             + [round(v) for v in ours[region]]
-            + [round(ours[region][i] / iea[i // 2][1] * 100) for i in range(6)]
+            + [round(ours[region][i] / iea[i // 2 * 2 + 1] * 100) for i in range(4)]
         )
     df = pd.DataFrame.from_dict(rows, orient="index", columns=columns)
     with pd.option_context("display.width", 250, "display.max_columns", None):
         print(df)
     df.to_csv("plots/compare_with_iea_ifc.csv")
     with open("plots/compare_with_iea_ifc.tex", "w") as f:
-        f.write(to_latex(rows, periods))
+        f.write(to_latex(rows))
 
 
-def to_latex(rows, periods):
-    # 1 label column + 3 groups x 3 periods x 2 columns
+def to_latex(rows):
+    # 1 label column + 3 groups x 2 periods x 2 columns
     period_header = " & ".join(
-        f"\\multicolumn{{2}}{{c}}{{{p}}}" for _ in range(3) for p in periods
+        f"\\multicolumn{{2}}{{c}}{{{p}}}" for _ in range(3) for p in PERIODS
     )
-    sub_header = " & ".join(["L & U"] * 3 + ["E & No E"] * 6)
-    # Columns 2-7, 8-13, 14-19 for the groups; pairs within them for periods.
-    group_rules = " ".join(f"\\cmidrule(lr){{{2 + 6 * g}-{7 + 6 * g}}}" for g in range(3))
-    pair_rules = " ".join(f"\\cmidrule(lr){{{2 + 2 * i}-{3 + 2 * i}}}" for i in range(9))
+    sub_header = " & ".join(["L & U"] * 2 + ["E & No E"] * 4)
+    # Columns 2-5, 6-9, 10-13 for the groups; pairs within them for periods.
+    group_rules = " ".join(f"\\cmidrule(lr){{{2 + 4 * g}-{5 + 4 * g}}}" for g in range(3))
+    pair_rules = " ".join(f"\\cmidrule(lr){{{2 + 2 * i}-{3 + 2 * i}}}" for i in range(6))
 
     def fmt_row(region, row):
-        values = [str(v) for v in row[:12]] + [f"{v}\\%" for v in row[12:]]
+        values = [str(v) for v in row[:8]] + [f"{v}\\%" for v in row[8:]]
         return region.replace("&", "\\&") + " & " + " & ".join(values) + " \\\\"
 
     body = [fmt_row(r, row) for r, row in rows.items() if r != "Total"]
@@ -137,11 +161,11 @@ def to_latex(rows, periods):
         "E signifies that coal imports and exports are accounted for, while no E signifies "
         "coal imports and exports are not accounted for.\\label{tab:IEAIFCComparison}}",
         "\\resizebox{\\textwidth}{!}{",
-        "\\begin{tabular}{@{}l" + "r" * 18 + "@{}}",
+        "\\begin{tabular}{@{}l" + "r" * 12 + "@{}}",
         "\\toprule \\toprule",
-        " & \\multicolumn{6}{c}{IEA \\& IFC Estimates (Fossil Economy)}"
-        " & \\multicolumn{6}{c}{Our estimates (Coal)}"
-        " & \\multicolumn{6}{c}{Our estimates as \\% of IEA-IFC} \\\\",
+        " & \\multicolumn{4}{c}{IEA \\& IFC Estimates (Fossil Economy)}"
+        " & \\multicolumn{4}{c}{Our estimates (Coal)}"
+        " & \\multicolumn{4}{c}{Our estimates as \\% of IEA-IFC} \\\\",
         group_rules,
         f" & {period_header} \\\\",
         pair_rules,
